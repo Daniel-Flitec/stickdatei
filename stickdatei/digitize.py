@@ -24,10 +24,13 @@ class Parameter:
     zugausgleich_fuell: float = 0.20 # mm je Seite
     zugausgleich_satin: float = 0.25
     geradstich_laenge: float = 1.8
-    duenn_unter: float = 1.0         # schmaler als das -> Geradstich
+    duenn_unter: float = 0.6         # schmaler als das -> Steppstich
+    linie_unter: float = 0.45        # typische Strichbreite darunter -> Steppstich (feine Linien)
+    schmal_satin_bis: float = 1.2    # typische Strichbreite bis hier -> schmale Satinsäulen
     ueberlappung: float = 0.30       # mm, um die frühere Farben unter spätere laufen
     unterlage: bool = True
     unterlage_abstand: float = 2.0
+    gitter_unterlage: bool = True
     sprung_trim_ab: float = 2.0      # Sprünge länger als das -> Fadenschnitt
     verbinde_max: float = 12.0       # bis zu dieser Länge innerhalb der Fläche laufen statt springen
     min_stich: float = 0.25
@@ -154,35 +157,73 @@ def _randweg(poly, von, nach, max_len=40.0, abstand=2.5):
     return None
 
 
+def strichbreite(poly: Polygon) -> float:
+    """Typische Strichbreite; anders als der größte Inkreis nicht von
+    Kreuzungen oder Knoten verfälscht."""
+    if poly.area > 400:
+        return 2 * poly.area / max(poly.length, 1e-6)  # große Flächen: schnell
+    return G.strich_breite(poly)
+
+
 def erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | None):
     breite = G.max_breite_mm(poly)
-    if breite < P.duenn_unter:
+    strich = strichbreite(poly)
+    if breite < P.duenn_unter or (strich < P.linie_unter and breite < 2 * P.duenn_unter + 0.4):
         obj = Objekt(poly, "gerad", 0)
-        ring = G.ring_ab_punkt(list(poly.exterior.coords), start)
-        obj.laeufe.append(Lauf(G.geradstich(ring, P.geradstich_laenge), "gerad"))
+        netz = G.mittellinien_netz(poly)
+        if netz is not None:
+            if math.dist(start, netz[-1]) < math.dist(start, netz[0]):
+                netz = list(reversed(netz))
+            # Steppstich auf der Mittellinie; ab 0,35 mm Linienbreite als
+            # Dreifachstich, damit die Linie kräftig genug wird
+            if strich >= 0.35:
+                obj.laeufe.append(Lauf(G.bohnenstich(netz, P.geradstich_laenge), "gerad"))
+            else:
+                obj.laeufe.append(Lauf(G.geradstich(netz, P.geradstich_laenge), "gerad"))
+        else:
+            ring = G.ring_ab_punkt(list(poly.exterior.coords), start)
+            obj.laeufe.append(Lauf(G.geradstich(ring, P.geradstich_laenge), "gerad"))
         return obj
+
+    # Kleine Schrift / schmale Striche (bis ca. 1,2 mm): schmale Satinsäulen
+    # entlang der Mittellinie, funktioniert für jede Buchstabenform
+    if strich < P.schmal_satin_bis and breite < 2.2:
+        zug = min(P.zugausgleich_satin, 0.06 if strich < 1.0 else 0.12)
+        pts = G.satin_netz(poly, P.satin_abstand, zug, max(1.6, breite + 0.2))
+        if pts:
+            if math.dist(start, pts[-1]) < math.dist(start, pts[0]):
+                pass  # Reihenfolge der Äste bleibt; Start ist der erste Ast
+            obj = Objekt(poly, "satin", 0)
+            obj.laeufe = [Lauf(pts, "satin")]
+            return obj
+
+    # Zugausgleich bei schmalen Formen begrenzen, sonst werden sie zu fett
+    if breite < 2.0:
+        from dataclasses import replace
+        P = replace(P, zugausgleich_fuell=min(P.zugausgleich_fuell, breite * 0.08),
+                    zugausgleich_satin=min(P.zugausgleich_satin, breite * 0.1))
 
     art, winkel = "fuell", None
     if breite <= P.satin_max:
+        sm = None
+        if breite <= P.satin_kurve_max:
+            sm = G.satin_mittellinie(poly, P.satin_abstand, P.zugausgleich_satin, P.satin_kurve_max,
+                                     spur_mm=max(0.3, breite * 0.75))
+        if sm is not None:
+            deck, mitte = sm
+            obj = Objekt(poly, "satin", 0)
+            if math.dist(start, mitte[-1]) < math.dist(start, mitte[0]):
+                mitte = list(reversed(mitte)); deck = list(reversed(deck))
+            if P.unterlage and breite >= 1.4:
+                lauf = Lauf(G.geradstich(mitte, 2.0), "unterlage")
+                lauf.punkte += list(reversed(deck))  # zurück über die Unterlage
+            else:
+                lauf = Lauf(deck, "satin")
+            obj.laeufe = [lauf]
+            return obj
         w, p99 = G.bester_winkel(poly)
         if w is not None and p99 <= P.satin_max:
             art, winkel = "satin", w
-        else:
-            sm = G.satin_mittellinie(poly, P.satin_abstand, P.zugausgleich_satin, P.satin_kurve_max)
-            if sm is not None:
-                deck, mitte = sm
-                obj = Objekt(poly, "satin", 0)
-                if math.dist(start, mitte[-1]) < math.dist(start, mitte[0]):
-                    mitte = list(reversed(mitte)); deck = list(reversed(deck))
-                laeufe = []
-                if P.unterlage and breite >= 1.4:
-                    laeufe.append(Lauf(G.geradstich(mitte, 2.0), "unterlage"))
-                    deck = list(reversed(deck))  # zurück über die Unterlage
-                    laeufe[-1].punkte += deck
-                else:
-                    laeufe.append(Lauf(deck, "satin"))
-                obj.laeufe = laeufe
-                return obj
     if art == "fuell":
         winkel = fuellwinkel if fuellwinkel is not None else (G.hauptachse_winkel(poly) + 0) % 180
     obj = Objekt(poly, art, winkel)
@@ -198,7 +239,7 @@ def erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | None
             ring = G.ring_ab_punkt(list(teil.exterior.coords), pos)
             unterlage_laeufe.append(G.geradstich(ring, 2.5))
             pos = unterlage_laeufe[-1][-1]
-        if art == "fuell" and breite >= 3.0:
+        if art == "fuell" and breite >= 3.0 and P.gitter_unterlage:
             innen2 = poly.buffer(-0.7, join_style=2)
             for teil in G._polys(innen2):
                 r = G.reihen(teil, (winkel + 90) % 180, P.unterlage_abstand)

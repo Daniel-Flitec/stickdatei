@@ -390,9 +390,10 @@ def G_resample(a, schritt, ring):
     return pts
 
 
-def satin_mittellinie(poly: Polygon, dichte: float, zugausgleich: float, max_breite: float):
+def satin_mittellinie(poly: Polygon, dichte: float, zugausgleich: float, max_breite: float,
+                      spur_mm: float = 1.5):
     """Zickzack-Satin quer zur Mittellinie. Rückgabe: (punkte, unterlage) oder None."""
-    m = mittellinie(poly)
+    m = mittellinie(poly, 20.0 if max_breite_mm(poly) < 2 else 10.0, spur_mm)
     if m is None:
         return None
     pts, ring = m
@@ -449,3 +450,185 @@ def satin_mittellinie(poly: Polygon, dichte: float, zugausgleich: float, max_bre
         return None
     unterlage = [linie.interpolate(i * 2.0).coords[0] for i in range(int(L / 2.0) + 1)]
     return out, unterlage
+
+
+def mittellinien_netz(poly: Polygon, px_pro_mm: float = 20.0, mit_kanten: bool = False):
+    """Für feine, verzweigte Linien (z. B. Gitter): Mittellinie als ein
+    durchgehender Weg (Tiefensuche, Rückwege laufen über schon gestickte
+    Linien). Rückgabe: Punktliste in mm oder None."""
+    from skimage.morphology import skeletonize
+
+    img, (ox, oy) = _maske(poly, px_pro_mm)
+    sk = skeletonize(img.astype(bool))
+    pix = set(zip(*np.nonzero(sk)))
+    if len(pix) < 2:
+        return None
+
+    def nb(p):
+        return [(p[0] + a, p[1] + b) for a, b in _NB if (p[0] + a, p[1] + b) in pix]
+
+    grad = {p: len(nb(p)) for p in pix}
+    knoten = {p for p, g in grad.items() if g != 2}
+    if not knoten:
+        knoten = {next(iter(pix))}
+    # Kanten zwischen Knoten verfolgen
+    kanten = []
+    gesehen = set()
+    for k in knoten:
+        for n0 in nb(k):
+            if (k, n0) in gesehen:
+                continue
+            weg = [k, n0]
+            vor, cur = k, n0
+            while cur not in knoten:
+                weiter = [q for q in nb(cur) if q != vor and q not in weg[-3:]]
+                if not weiter:
+                    break
+                vor, cur = cur, weiter[0]
+                weg.append(cur)
+            gesehen.add((k, n0))
+            if len(weg) >= 2:
+                gesehen.add((weg[-1], weg[-2]))
+                kanten.append(weg)
+    if not kanten:
+        return None
+    # Tiefensuche über die Kanten
+    adj = {}
+    for i, w in enumerate(kanten):
+        adj.setdefault(w[0], []).append((i, False))
+        adj.setdefault(w[-1], []).append((i, True))
+    start = min(adj, key=lambda p: len(adj[p]))  # möglichst an einem Ende beginnen
+    benutzt = set()
+    pfad = [start]
+
+    def dfs(knoten_p):
+        for i, rueck in adj.get(knoten_p, []):
+            if i in benutzt:
+                continue
+            benutzt.add(i)
+            w = kanten[i][::-1] if rueck else kanten[i]
+            pfad.extend(w[1:])
+            dfs(w[-1])
+            pfad.extend(w[::-1][1:])  # zurück
+
+    import sys
+    sys.setrecursionlimit(max(10000, sys.getrecursionlimit()))
+    if mit_kanten:
+        schritte = []  # (punkte_mm, neu)
+
+        def mm(w):
+            return [((c - 3) / px_pro_mm + ox, (r - 3) / px_pro_mm + oy) for r, c in w]
+
+        def dfs2(knoten_p):
+            for i, rueck in adj.get(knoten_p, []):
+                if i in benutzt:
+                    continue
+                benutzt.add(i)
+                w = kanten[i][::-1] if rueck else kanten[i]
+                frei = (len(adj.get(w[0], [])) == 1, len(adj.get(w[-1], [])) == 1)
+                schritte.append((mm(w), True, frei))
+                dfs2(w[-1])
+                schritte.append((mm(w[::-1]), False, (False, False)))
+
+        dfs2(start)
+        while schritte and not schritte[-1][1]:
+            schritte.pop()  # Rückwege am Ende sind unnötig
+        return schritte
+    dfs(start)
+    pts = [((c - 3) / px_pro_mm + ox, (r - 3) / px_pro_mm + oy) for r, c in pfad]
+    linie = LineString(pts).simplify(0.15) if len(pts) > 1 else None
+    if linie is None or linie.length < 0.5:
+        return None
+    return list(linie.coords)
+
+
+def satin_entlang(linie: LineString, poly: Polygon, dichte: float, zugausgleich: float,
+                  max_breite: float, verlaengern=(False, False), start_seite: int = 0):
+    """Zickzack-Satin entlang einer Linie, Breite = lokale Breite der Form."""
+    a = list(linie.coords)
+    if len(a) < 2:
+        return []
+    if verlaengern[0] or verlaengern[1]:
+        def verl(p, q):
+            d = math.dist(p, q) or 1
+            return (p[0] + (p[0] - q[0]) / d * max_breite, p[1] + (p[1] - q[1]) / d * max_breite)
+        if verlaengern[0]:
+            a = [verl(a[0], a[min(2, len(a) - 1)])] + a
+        if verlaengern[1]:
+            a = a + [verl(a[-1], a[max(-3, -len(a))])]
+        teile = _linien(LineString(a).intersection(poly.buffer(-0.1)))
+        if not teile:
+            return []
+        linie = max(teile, key=lambda g: g.length)
+    else:
+        linie = LineString(a)
+    L = linie.length
+    schritt = dichte / 2
+    n = max(1, int(L / schritt))
+    out = []
+    for i in range(n + 1):
+        d = min(L, i * schritt)
+        p = linie.interpolate(d)
+        q = linie.interpolate(min(L, d + 0.25)); r = linie.interpolate(max(0, d - 0.25))
+        tx, ty = q.x - r.x, q.y - r.y
+        tl = math.hypot(tx, ty) or 1
+        nx, ny = -ty / tl, tx / tl
+        quer = LineString([(p.x - nx * max_breite, p.y - ny * max_breite),
+                           (p.x + nx * max_breite, p.y + ny * max_breite)])
+        seg = None
+        for g in _linien(quer.intersection(poly)):
+            if g.distance(p) < 0.05:
+                seg = g
+                break
+        if seg is None:
+            continue
+        c = list(seg.coords)
+        pa, pb = c[0], c[-1]
+        if (pa[0] - p.x) * nx + (pa[1] - p.y) * ny > 0:
+            pa, pb = pb, pa
+        # an Kreuzungen nicht über die halbe Maximalbreite hinaus
+        def kappen(e, s_):
+            dd = math.dist(e, (p.x, p.y))
+            if dd > max_breite / 2:
+                return (p.x + s_ * nx * max_breite / 2, p.y + s_ * ny * max_breite / 2)
+            return e
+        pa, pb = kappen(pa, -1), kappen(pb, 1)
+        pa = (pa[0] - nx * zugausgleich, pa[1] - ny * zugausgleich)
+        pb = (pb[0] + nx * zugausgleich, pb[1] + ny * zugausgleich)
+        out.append(pa if (len(out) + start_seite) % 2 == 0 else pb)
+    return out
+
+
+def satin_netz(poly: Polygon, dichte: float, zugausgleich: float, max_breite: float):
+    """Schmale Satinsäulen entlang aller Äste der Mittellinie (für kleine
+    Schrift mit beliebiger Buchstabenform). Rückwege laufen als Steppstich
+    unter bereits gestickten Säulen."""
+    schritte = mittellinien_netz(poly, 20.0, mit_kanten=True)
+    if not schritte:
+        return None
+    pts = []
+    for weg, neu, frei in schritte:
+        linie = LineString(weg).simplify(0.08)
+        if neu:
+            z = satin_entlang(linie, poly, dichte, zugausgleich, max_breite, frei)
+            if len(z) >= 2:
+                pts += z
+            else:
+                pts += list(linie.coords)
+        else:
+            pts += geradstich(list(linie.coords), 1.5)[1:]
+    return pts if len(pts) >= 2 else None
+
+
+def strich_breite(poly: Polygon, px_pro_mm: float = 20.0) -> float:
+    """Typische Strichbreite: 2 × Median des Randabstands auf der Mittellinie.
+    Robust gegen Kreuzungen, Knoten und unruhige Kanten."""
+    from skimage.morphology import skeletonize
+
+    img, _ = _maske(poly, px_pro_mm)
+    dt = cv2.distanceTransform(img, cv2.DIST_L2, 5)
+    sk = skeletonize(img.astype(bool))
+    werte = dt[sk]
+    if len(werte) == 0:
+        return 2 * float(dt.max()) / px_pro_mm
+    return 2 * float(np.median(werte)) / px_pro_mm

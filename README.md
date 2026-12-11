@@ -43,7 +43,7 @@ stickdatei logo.pdf -b 70 --hintergrund-sticken --dichte 0.40 --fuellwinkel 45
   Jede Farbe wird dem nächsten Garn aus **Madeira Polyneon** und **Isacord** zugeordnet (CIEDE2000). Deutliche Abweichungen sind auf dem Produktionsblatt mit (!) markiert.
 - **Hintergrund** (einfarbiger Rand oder Transparenz) wird erkannt und nicht gestickt.
 - **Stichart je Fläche:**
-  - schmale Linien unter 1 mm → Geradstich
+  - schmale Linien unter 1 mm → Steppstich
   - Striche bis 7 mm Breite → Satinstich, bei gebogenen Formen entlang der Mittellinie (Schrift, Bögen, Ringe)
   - breitere Flächen → Füllstich (Tatami, Ziegelmuster, 0,42 mm)
 - **Unterlage** (Konturlauf + Gitter bei Flächen, Mittellauf bei Satin), **Zugausgleich** (0,20/0,25 mm),
@@ -69,7 +69,7 @@ stickdatei logo.pdf -b 70 --hintergrund-sticken --dichte 0.40 --fuellwinkel 45
 stickdatei/
   loader.py     Laden/Rendern aller Formate
   colors.py     Farbreduktion, Hintergrund, Garnzuordnung
-  geometrie.py  Polygone, Füllstich, Satin, Mittellinie, Geradstich
+  geometrie.py  Polygone, Füllstich, Satin, Mittellinie, Steppstich
   digitize.py   Stichart-Wahl, Unterlage, Reihenfolge, Verbindungen
   export.py     DST mit Vernähen, Schnitten, Farbwechseln
   vorschau.py   Stichvorschau

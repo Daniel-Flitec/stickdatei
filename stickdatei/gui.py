@@ -6,12 +6,13 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from .cli import konvertiere, motiv_masse, zielgroesse
+from . import stoffe as S
 
 
 def main():
     root = tk.Tk()
     root.title("Stickdatei – Bild zu DST")
-    root.geometry("620x460")
+    root.geometry("820x500")
     dateien: list[str] = []
 
     frm = ttk.Frame(root, padding=14)
@@ -35,6 +36,10 @@ def main():
     ttk.Label(frm, text="Maximale Farben:").grid(row=4, column=0, sticky="w")
     ttk.Entry(frm, textvariable=farben, width=8).grid(row=4, column=1, sticky="w")
     ttk.Checkbutton(frm, text="Hintergrund mitsticken", variable=hg).grid(row=5, column=0, sticky="w")
+    stoff_namen = [f"{st.name} ({st.beispiele})" for st in S.STOFFE.values()]
+    stoff_var = tk.StringVar(value="")
+    ttk.Label(frm, text="Stoffart (Pflicht):").grid(row=4, column=2, sticky="w")
+    ttk.Combobox(frm, textvariable=stoff_var, values=stoff_namen, state="readonly", width=38).grid(row=5, column=2, sticky="w")
 
     log = tk.Text(frm, height=9, wrap="word")
     log.grid(row=7, column=0, columnspan=3, sticky="nsew", pady=8)
@@ -102,6 +107,10 @@ def main():
         except ValueError:
             messagebox.showerror("Stickdatei", "Farben bitte als Zahl eingeben.")
             return
+        if not stoff_var.get():
+            messagebox.showinfo("Stickdatei", "Bitte zuerst die Stoffart wählen. Dichte, Zugausgleich, Unterlage und Vlies richten sich danach.")
+            return
+        stoff = list(S.STOFFE.values())[stoff_namen.index(stoff_var.get())]
         auftraege = []
         for d in list(dateien):
             try:
@@ -118,7 +127,7 @@ def main():
         def arbeit():
             for d, b in auftraege:
                 try:
-                    out, _ = konvertiere(d, None, b, None, f, hintergrund_sticken=hg.get(), log=schreib)
+                    out, _ = konvertiere(d, None, b, None, f, hintergrund_sticken=hg.get(), log=schreib, stoff=stoff)
                     schreib(f"OK → {out}")
                 except Exception as ex:  # noqa: BLE001
                     schreib(f"FEHLER bei {d}: {ex}")

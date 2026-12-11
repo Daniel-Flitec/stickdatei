@@ -26,7 +26,7 @@ TXT = ParagraphStyle("t", fontName=FONT, fontSize=11, leading=16, textColor=ANTH
 KLEIN = ParagraphStyle("k", fontName=FONT, fontSize=10, leading=13.5, textColor=ANTHRAZIT)
 KLEIN_B = ParagraphStyle("kb", parent=KLEIN, fontName=FONT_B)
 
-STICHART = {"fuell": "Füllstich (Tatami)", "satin": "Satinstich", "gerad": "Geradstich"}
+STICHART = {"fuell": "Füllstich (Tatami)", "satin": "Satinstich", "gerad": "Steppstich"}
 
 
 def _bild(pil: Image.Image, max_w, max_h):
@@ -58,7 +58,7 @@ def _seite(c, doc):
 
 
 def erstelle_vorlage(pfad, titel, dst_name, st, farben, bloecke_farbe_idx, vorschau_bild,
-                     original_bild, schritt_bilder, garn_keys, P, hinweise):
+                     original_bild, schritt_bilder, garn_keys, P, hinweise, stoff=None):
     doc = SimpleDocTemplate(pfad, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm,
                             topMargin=26 * mm, bottomMargin=20 * mm, title=f"Stickvorlage {titel}",
                             author="Flitec")
@@ -72,6 +72,9 @@ def erstelle_vorlage(pfad, titel, dst_name, st, farben, bloecke_farbe_idx, vorsc
     laufzeit = st.stiche / 800 + st.farbwechsel * 0.5 + st.fadenschnitte * 0.08
     daten = [
         ["Format", "DST (Tajima)"],
+        ["Stoff", stoff.name if stoff else "-"],
+        ["Vlies", stoff.vlies if stoff else "-"],
+        ["Nadel", stoff.nadel if stoff else "-"],
         ["Größe (B × H)", f"{st.breite_mm:.1f} × {st.hoehe_mm:.1f} mm"],
         ["Stichzahl", f"{st.stiche:,}".replace(",", ".")],
         ["Farben", str(len(bloecke_farbe_idx))],
@@ -118,7 +121,8 @@ def erstelle_vorlage(pfad, titel, dst_name, st, farben, bloecke_farbe_idx, vorsc
         garnzellen = []
         for key in garn_keys:
             g, d = f.garne[key]
-            warn = " (!)" if d > 6 else ""
+            dunkel = max(f.rgb) < 50 and max(g.rgb) < 60  # Schwarz bleibt Schwarz
+            warn = " (!)" if d > 6 and not dunkel else ""
             garnzellen.append(Paragraph(f"<b>{g.nummer}</b> {g.name}{warn}", KLEIN))
         zeilen.append([Paragraph(str(n + 1), KLEIN_B), "", Paragraph(f.hex, KLEIN)] + garnzellen + [
             Paragraph(f"{st.stiche_je_block[n]:,}".replace(",", "."), ParagraphStyle("r", parent=KLEIN, alignment=2)),

@@ -17,6 +17,7 @@ from .export import baue_muster, schreibe_dst
 from .loader import als_array, ist_vektor, lade_bild, seitenverhaeltnis
 from .vorlage import erstelle_vorlage
 from .vorschau import rendere
+from . import stoffe as S
 
 PX_PRO_MM = 10.0  # 0,1 mm = DST-Auflösung
 
@@ -89,8 +90,12 @@ def frage_groesse(eingabe, motiv_ratio):
 
 
 def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_farben=12,
-                garne=("madeira", "isacord"), hintergrund_sticken=False, fuellwinkel=None,
-                dichte=None, ohne_unterlage=False, farben_hex=None, seite=0, log=print):
+                garne=("madeira",), hintergrund_sticken=False, fuellwinkel=None,
+                dichte=None, ohne_unterlage=False, farben_hex=None, seite=0, log=print, stoff=None):
+    if stoff is None:
+        raise ValueError("Bitte die Stoffart angeben (z. B. baumwolle, jersey, pique, sweat, fleece, twill, softshell, leder).")
+    if isinstance(stoff, str):
+        stoff = S.finde_stoff(stoff)
     name = os.path.splitext(os.path.basename(eingabe))[0]
     ausgabe_dir = ausgabe_dir or os.path.join(os.path.dirname(os.path.abspath(eingabe)), name + "_stick")
     os.makedirs(ausgabe_dir, exist_ok=True)
@@ -120,7 +125,8 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
     hinweise = []
     bg = None if hintergrund_sticken else C.finde_hintergrund(label)
     if bg is not None:
-        hinweise.append(f"Hintergrundfarbe {'#%02X%02X%02X' % rgb_farben[bg]} am Motivrand wird nicht gestickt (Stoff bleibt sichtbar). "
+        hinweise.append(f"Hintergrundfarbe {'#%02X%02X%02X' % rgb_farben[bg]} wird nicht gestickt, dort bleibt der Stoff sichtbar "
+                        "(auch in Buchstaben-Innenräumen). "
                         "Mit --hintergrund-sticken lässt sie sich mitsticken.")
         # nur Hintergrund, der mit dem Bildrand verbunden ist; weiße Flächen
         # im Motiv (z. B. Glanzlichter, weiße Teile) werden gestickt
@@ -128,6 +134,27 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
         anz, komp = cv2.connectedComponents((label == bg).astype(np.uint8), connectivity=8)
         rand_ids = set(np.unique(np.concatenate([komp[0], komp[-1], komp[:, 0], komp[:, -1]]))) - {0}
         label[np.isin(komp, list(rand_ids))] = -1
+        # Innere Flächen in Hintergrundfarbe: nur sticken, wenn sie an mehrere
+        # Motivfarben grenzen (z. B. weißes Teil im Bild). Grenzen sie nur an
+        # eine Farbe (Innenraum von e, o, Felder zwischen Linien), bleibt dort Stoff.
+        kern = np.ones((3, 3), np.uint8)
+        for k in range(1, anz):
+            if k in rand_ids:
+                continue
+            m = (komp == k)
+            ys, xs = np.nonzero(m)
+            y0, y1 = max(ys.min() - 3, 0), min(ys.max() + 4, label.shape[0])
+            x0, x1 = max(xs.min() - 3, 0), min(xs.max() + 4, label.shape[1])
+            mm = m[y0:y1, x0:x1].astype(np.uint8)
+            ring = cv2.dilate(mm, kern, iterations=2).astype(bool) & ~mm.astype(bool)
+            nb = label[y0:y1, x0:x1][ring]
+            nb = nb[(nb >= 0) & (nb != bg)]
+            if len(nb) == 0:
+                label[m] = -1
+                continue
+            werte, anz_w = np.unique(nb, return_counts=True)
+            if (anz_w / len(nb) >= 0.12).sum() < 2:
+                label[m] = -1
 
     sichtbar = label >= 0
     gesamt = max(int(sichtbar.sum()), 1)
@@ -147,7 +174,8 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
         f"{farben[c].hex}->{farben[c].garne[garne[0]][0].nummer}" for c in reihenfolge))
 
     # ---- Digitalisieren ----
-    P = D.Parameter()
+    P = S.wende_an(D.Parameter(), stoff)
+    log(f"Stoff: {stoff.name} → Fülldichte {P.fuell_abstand} mm, Zugausgleich {P.zugausgleich_fuell}/{P.zugausgleich_satin} mm")
     if dichte:
         P.fuell_abstand = dichte
     P.unterlage = not ohne_unterlage
@@ -198,13 +226,13 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
                         "Für beste Qualität eine Vektordatei (SVG/PDF/AI) verwenden.")
     if st.stiche > 60000:
         hinweise.append("Sehr hohe Stichzahl: Motiv verkleinern oder Farben reduzieren prüfen.")
-    hinweise.append("Vlies: Schneidvlies bei Maschenware (T-Shirt, Polo), Reißvlies bei fester Webware.")
+    hinweise.append(f"Stoff: {stoff.name}. Vlies: {stoff.vlies}. Abdeckfolie oben: {stoff.topping}. Nadel: {stoff.nadel}.")
     hinweise.append("Vor der Serie einen Probestick auf dem Originalstoff machen.")
 
     erstelle_vorlage(os.path.join(ausgabe_dir, name + "_stickvorlage.pdf"), name, os.path.basename(dst_pfad),
                      st, farben, bloecke_idx, vorschau, original, schritte,
                      list(garne),
-                     P, hinweise)
+                     P, hinweise, stoff)
     log(f"Fertig: {ausgabe_dir}")
     return ausgabe_dir, st
 
@@ -220,7 +248,8 @@ def main(argv=None):
     ap.add_argument("-f", "--farben", type=int, default=12, help="maximale Anzahl Farben (Standard 12)")
     ap.add_argument("--feste-farben", help="Farben vorgeben, z. B. '#FF0000,#000000'")
     ap.add_argument("-o", "--ausgabe", help="Ausgabeordner")
-    ap.add_argument("--garn", default="madeira,isacord", help="Garnsysteme: madeira, isacord")
+    ap.add_argument("--stoff", help="Stoffart: " + ", ".join(S.STOFFE) + ". Ohne Angabe wird gefragt.")
+    ap.add_argument("--garn", default="madeira", help="Garnsysteme: madeira (Standard), zusätzlich isacord möglich: madeira,isacord")
     ap.add_argument("--hintergrund-sticken", action="store_true", help="Hintergrundfarbe mitsticken")
     ap.add_argument("--fuellwinkel", type=float, help="fester Winkel für Füllstich in Grad")
     ap.add_argument("--dichte", type=float, help="Reihenabstand Füllstich in mm (Standard 0.42)")
@@ -228,6 +257,17 @@ def main(argv=None):
     ap.add_argument("--seite", type=int, default=1, help="PDF-Seite (ab 1)")
     a = ap.parse_args(argv)
     garne = tuple(g.strip().lower() for g in a.garn.split(",") if g.strip())
+    stoff = None
+    if a.stoff:
+        stoff = S.finde_stoff(a.stoff)
+    elif sys.stdin and sys.stdin.isatty():
+        print("Auf welchem Stoff wird gestickt?\n" + S.stoff_liste_text())
+        while stoff is None:
+            try:
+                stoff = S.finde_stoff(input("Nummer oder Name: "))
+            except ValueError as ex:
+                print(ex)
+        print(f"→ {stoff.name}")
     for e in a.eingabe:
         try:
             breite, hoehe = a.breite, a.hoehe
@@ -239,7 +279,7 @@ def main(argv=None):
                 hoehe = None
             konvertiere(e, a.ausgabe if len(a.eingabe) == 1 else None, breite, hoehe, a.farben, garne,
                         a.hintergrund_sticken, a.fuellwinkel, a.dichte, a.ohne_unterlage,
-                        a.feste_farben.split(",") if a.feste_farben else None, a.seite - 1)
+                        a.feste_farben.split(",") if a.feste_farben else None, a.seite - 1, stoff=stoff)
         except Exception as ex:  # noqa: BLE001
             print(f"FEHLER bei {e}: {ex}", file=sys.stderr)
             if len(a.eingabe) == 1:
