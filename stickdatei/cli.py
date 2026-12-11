@@ -84,9 +84,14 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
     hinweise = []
     bg = None if hintergrund_sticken else C.finde_hintergrund(label)
     if bg is not None:
-        hinweise.append(f"Hintergrundfarbe {'#%02X%02X%02X' % rgb_farben[bg]} wird nicht gestickt (Stoff bleibt sichtbar). "
+        hinweise.append(f"Hintergrundfarbe {'#%02X%02X%02X' % rgb_farben[bg]} am Motivrand wird nicht gestickt (Stoff bleibt sichtbar). "
                         "Mit --hintergrund-sticken lässt sie sich mitsticken.")
-        label[label == bg] = -1
+        # nur Hintergrund, der mit dem Bildrand verbunden ist; weiße Flächen
+        # im Motiv (z. B. Glanzlichter, weiße Teile) werden gestickt
+        import cv2
+        anz, komp = cv2.connectedComponents((label == bg).astype(np.uint8), connectivity=8)
+        rand_ids = set(np.unique(np.concatenate([komp[0], komp[-1], komp[:, 0], komp[:, -1]]))) - {0}
+        label[np.isin(komp, list(rand_ids))] = -1
 
     sichtbar = label >= 0
     gesamt = max(int(sichtbar.sum()), 1)

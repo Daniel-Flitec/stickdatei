@@ -20,6 +20,7 @@ class Parameter:
     fuell_stichlaenge: float = 3.5   # mm
     satin_abstand: float = 0.40      # mm (Dichte je Seite)
     satin_max: float = 7.0           # breiter -> Füllstich
+    satin_kurve_max: float = 5.5     # Satin entlang gebogener Mittellinie
     zugausgleich_fuell: float = 0.20 # mm je Seite
     zugausgleich_satin: float = 0.25
     geradstich_laenge: float = 1.8
@@ -132,6 +133,27 @@ def _verbinden(von, nach, erlaubt, P: Parameter):
     return None
 
 
+def _randweg(poly, von, nach, max_len=40.0, abstand=2.5):
+    """Verbindung entlang der (leicht nach innen versetzten) Kontur.
+    Solche Stiche liegen am Rand und werden von Überlappung/Kontur verdeckt."""
+    a, b = Point(von), Point(nach)
+    for teil in G._polys(poly.buffer(-0.25, join_style=2)):
+        for ring in [teil.exterior] + list(teil.interiors):
+            if ring.distance(a) > 1.0 or ring.distance(b) > 1.0:
+                continue
+            L = ring.length
+            da, db = ring.project(a), ring.project(b)
+            vor = (db - da) % L
+            rueck = L - vor
+            weg, richtung = (vor, 1) if vor <= rueck else (rueck, -1)
+            if weg > max_len:
+                return None
+            n = max(1, int(math.ceil(weg / abstand)))
+            pts = [ring.interpolate((da + richtung * weg * k / n) % L).coords[0] for k in range(n + 1)]
+            return pts
+    return None
+
+
 def erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | None):
     breite = G.max_breite_mm(poly)
     if breite < P.duenn_unter:
@@ -146,7 +168,7 @@ def erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | None
         if w is not None and p99 <= P.satin_max:
             art, winkel = "satin", w
         else:
-            sm = G.satin_mittellinie(poly, P.satin_abstand, P.zugausgleich_satin, P.satin_max)
+            sm = G.satin_mittellinie(poly, P.satin_abstand, P.zugausgleich_satin, P.satin_kurve_max)
             if sm is not None:
                 deck, mitte = sm
                 obj = Objekt(poly, "satin", 0)
@@ -210,6 +232,8 @@ def erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | None
         # Verbindung nur über noch nicht gestickte Fläche (wird überdeckt)
         erlaubt = unary_union(rest + [offen[i][1]]).buffer(0.1) if rest else offen[i][1].buffer(0.1)
         verb = _verbinden(pos, pts[0], erlaubt, P)
+        if verb is None:
+            verb = _randweg(poly, pos, pts[0])
         if verb is None or not laeufe:
             laeufe.append(Lauf(pts, art))
         else:

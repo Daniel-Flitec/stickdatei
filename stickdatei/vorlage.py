@@ -124,6 +124,7 @@ def erstelle_vorlage(pfad, titel, dst_name, st, farben, bloecke_farbe_idx, vorsc
             Paragraph(f"{st.stiche_je_block[n]:,}".replace(",", "."), ParagraphStyle("r", parent=KLEIN, alignment=2)),
             Paragraph(", ".join(STICHART[a] for a in st.arten_je_block[n]), KLEIN)])
         stil.append(("BACKGROUND", (1, n + 1), (1, n + 1), colors.HexColor(f.hex)))
+        stil.append(("BOX", (1, n + 1), (1, n + 1), 0.5, ANTHRAZIT))
     n_g = len(garn_keys)
     rest = breite - (10 + 14 + 20 + 18 + 34) * mm
     t = Table(zeilen, colWidths=[10 * mm, 14 * mm, 20 * mm] + [rest / n_g] * n_g + [18 * mm, 34 * mm],
