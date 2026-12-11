@@ -1,0 +1,290 @@
+"""Digitalisierung: aus Farbflächen werden Stickobjekte mit Unterlage,
+Zugausgleich, sinnvoller Stichart und optimierter Reihenfolge."""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import cv2
+import numpy as np
+from shapely import affinity
+from shapely.geometry import LineString, Point, Polygon
+from shapely.ops import nearest_points, unary_union
+
+from . import geometrie as G
+
+
+@dataclass
+class Parameter:
+    fuell_abstand: float = 0.42      # mm zwischen Füllstichreihen
+    fuell_stichlaenge: float = 3.5   # mm
+    satin_abstand: float = 0.40      # mm (Dichte je Seite)
+    satin_max: float = 7.0           # breiter -> Füllstich
+    zugausgleich_fuell: float = 0.20 # mm je Seite
+    zugausgleich_satin: float = 0.25
+    geradstich_laenge: float = 1.8
+    duenn_unter: float = 1.0         # schmaler als das -> Geradstich
+    ueberlappung: float = 0.30       # mm, um die frühere Farben unter spätere laufen
+    unterlage: bool = True
+    unterlage_abstand: float = 2.0
+    sprung_trim_ab: float = 2.0      # Sprünge länger als das -> Fadenschnitt
+    verbinde_max: float = 12.0       # bis zu dieser Länge innerhalb der Fläche laufen statt springen
+    min_stich: float = 0.25
+
+
+@dataclass
+class Lauf:
+    """Zusammenhängende Stichfolge ohne Sprung."""
+    punkte: list
+    art: str  # "unterlage", "fuell", "satin", "gerad", "verbindung"
+
+
+@dataclass
+class Objekt:
+    poly: Polygon
+    art: str
+    winkel: float
+    laeufe: list = field(default_factory=list)
+
+
+@dataclass
+class Farbblock:
+    farbe_index: int
+    objekte: list = field(default_factory=list)
+
+
+# --------------------------------------------------------------------------
+# Label-Bild aufräumen
+# --------------------------------------------------------------------------
+
+def kleine_inseln_entfernen(label_bild: np.ndarray, n: int, min_px: int) -> np.ndarray:
+    out = label_bild.copy()
+    kern = np.ones((3, 3), np.uint8)
+    for c in range(-1, n):
+        m = (out == c).astype(np.uint8)
+        anz, lab, stats, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
+        for i in range(1, anz):
+            if stats[i, cv2.CC_STAT_AREA] >= min_px:
+                continue
+            x, y, w, h = stats[i, :4]
+            x0, y0 = max(x - 2, 0), max(y - 2, 0)
+            x1, y1 = min(x + w + 2, out.shape[1]), min(y + h + 2, out.shape[0])
+            komp = (lab[y0:y1, x0:x1] == i).astype(np.uint8)
+            ring = cv2.dilate(komp, kern, iterations=2).astype(bool) & ~komp.astype(bool)
+            nachbarn = out[y0:y1, x0:x1][ring]
+            nachbarn = nachbarn[nachbarn != c]
+            if len(nachbarn):
+                werte, anz_w = np.unique(nachbarn, return_counts=True)
+                out[y0:y1, x0:x1][komp.astype(bool)] = werte[anz_w.argmax()]
+    return out
+
+
+# --------------------------------------------------------------------------
+# Objekte erzeugen
+# --------------------------------------------------------------------------
+
+def _abschnitt_poly(sec, winkel, abstand=0.4):
+    from shapely.geometry import box
+    boxen = [box(a, y - abstand * 0.55, b, y + abstand * 0.55) for y, a, b in sec]
+    return affinity.rotate(unary_union(boxen), winkel, origin=(0, 0))
+
+
+def _varianten(sec):
+    """4 Startvarianten eines Abschnitts: Reihenfolge vorwärts/rückwärts,
+    Start links/rechts."""
+    for rueck in (False, True):
+        s = list(reversed(sec)) if rueck else list(sec)
+        for rechts in (False, True):
+            if rechts:
+                # gespiegelte Richtung: a/b tauschen über negative x-Achse ist
+                # unhandlich, daher kennzeichnen und unten umsetzen
+                yield s, True
+            else:
+                yield s, False
+
+
+def _stiche_abschnitt(sec, art, winkel, P: Parameter, rechts: bool, reihen_start: int):
+    if rechts:
+        # Spiegeln (x -> -x), sticken, zurückspiegeln
+        gesp = [(y, -b, -a) for y, a, b in sec]
+        if art == "satin":
+            pts = G.satin_abschnitt(gesp, 0, P.zugausgleich_satin, P.satin_max)
+        else:
+            pts = G.fuellstich_abschnitt(gesp, 0, P.fuell_stichlaenge, P.zugausgleich_fuell,
+                                         reihen_start=reihen_start)
+        pts = [(-x, y) for x, y in pts]
+        return G._rueck(pts, winkel)
+    if art == "satin":
+        return G.satin_abschnitt(sec, winkel, P.zugausgleich_satin, P.satin_max)
+    return G.fuellstich_abschnitt(sec, winkel, P.fuell_stichlaenge, P.zugausgleich_fuell,
+                                  reihen_start=reihen_start)
+
+
+def _verbinden(von, nach, erlaubt, P: Parameter):
+    """Verbindungsstiche innerhalb der erlaubten Fläche, sonst None (=Sprung)."""
+    d = math.dist(von, nach)
+    if d < 0.8:
+        return []
+    if d > P.verbinde_max or erlaubt is None or erlaubt.is_empty:
+        return None
+    if erlaubt.contains(LineString([von, nach])):
+        return G.geradstich([von, nach], 3.0)[1:-1]
+    return None
+
+
+def erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | None):
+    breite = G.max_breite_mm(poly)
+    if breite < P.duenn_unter:
+        obj = Objekt(poly, "gerad", 0)
+        ring = G.ring_ab_punkt(list(poly.exterior.coords), start)
+        obj.laeufe.append(Lauf(G.geradstich(ring, P.geradstich_laenge), "gerad"))
+        return obj
+
+    art, winkel = "fuell", None
+    if breite <= P.satin_max:
+        w, p99 = G.bester_winkel(poly)
+        if w is not None and p99 <= P.satin_max:
+            art, winkel = "satin", w
+        else:
+            sm = G.satin_mittellinie(poly, P.satin_abstand, P.zugausgleich_satin, P.satin_max)
+            if sm is not None:
+                deck, mitte = sm
+                obj = Objekt(poly, "satin", 0)
+                if math.dist(start, mitte[-1]) < math.dist(start, mitte[0]):
+                    mitte = list(reversed(mitte)); deck = list(reversed(deck))
+                laeufe = []
+                if P.unterlage and breite >= 1.4:
+                    laeufe.append(Lauf(G.geradstich(mitte, 2.0), "unterlage"))
+                    deck = list(reversed(deck))  # zurück über die Unterlage
+                    laeufe[-1].punkte += deck
+                else:
+                    laeufe.append(Lauf(deck, "satin"))
+                obj.laeufe = laeufe
+                return obj
+    if art == "fuell":
+        winkel = fuellwinkel if fuellwinkel is not None else (G.hauptachse_winkel(poly) + 0) % 180
+    obj = Objekt(poly, art, winkel)
+    pos = start
+
+    # ---- Unterlage ----
+    unterlage_laeufe = []
+    if P.unterlage and breite >= 1.6:
+        innen = poly.buffer(-0.35 if art == "satin" else -0.45, join_style=2)
+        for teil in G._polys(innen):
+            if teil.length < 2:
+                continue
+            ring = G.ring_ab_punkt(list(teil.exterior.coords), pos)
+            unterlage_laeufe.append(G.geradstich(ring, 2.5))
+            pos = unterlage_laeufe[-1][-1]
+        if art == "fuell" and breite >= 3.0:
+            innen2 = poly.buffer(-0.7, join_style=2)
+            for teil in G._polys(innen2):
+                r = G.reihen(teil, (winkel + 90) % 180, P.unterlage_abstand)
+                for sec in G.abschnitte(r):
+                    unterlage_laeufe.append(
+                        G.fuellstich_abschnitt(sec, (winkel + 90) % 180, 3.0, 0.0))
+    erlaubt_u = poly.buffer(0.05)
+    laeufe = _ordne_laeufe(unterlage_laeufe, start, erlaubt_u, P, "unterlage")
+    if laeufe:
+        pos = laeufe[-1].punkte[-1]
+
+    # ---- Decklage ----
+    abstand = P.satin_abstand / 2 if art == "satin" else P.fuell_abstand
+    r = G.reihen(poly, winkel, abstand)
+    secs = G.abschnitte(r)
+    # Reihennummer je Abschnitt für sauberes Ziegelmuster
+    y0 = r[0][0] if r else 0
+    offen = [(s, _abschnitt_poly(s, winkel, abstand)) for s in secs if s]
+    erledigt = []
+    while offen:
+        best = None
+        for i, (s, sp) in enumerate(offen):
+            for var, rechts in _varianten(s):
+                rs = int(round((var[0][0] - y0) / abstand))
+                pts = _stiche_abschnitt(var, art, winkel, P, rechts, rs)
+                d = math.dist(pos, pts[0])
+                if best is None or d < best[0]:
+                    best = (d, i, pts)
+        _, i, pts = best
+        rest = [sp for k, (s, sp) in enumerate(offen) if k != i]
+        # Verbindung nur über noch nicht gestickte Fläche (wird überdeckt)
+        erlaubt = unary_union(rest + [offen[i][1]]).buffer(0.1) if rest else offen[i][1].buffer(0.1)
+        verb = _verbinden(pos, pts[0], erlaubt, P)
+        if verb is None or not laeufe:
+            laeufe.append(Lauf(pts, art))
+        else:
+            laeufe[-1].punkte += verb + pts
+        pos = pts[-1]
+        erledigt.append(offen.pop(i)[1])
+    obj.laeufe = laeufe
+    return obj
+
+
+def _ordne_laeufe(liste, start, erlaubt, P, art):
+    """Läufe nach Nähe ordnen und, wo möglich, ohne Sprung verbinden."""
+    out = []
+    pos = start
+    rest = list(liste)
+    while rest:
+        i = min(range(len(rest)), key=lambda k: min(math.dist(pos, rest[k][0]), math.dist(pos, rest[k][-1])))
+        pts = rest.pop(i)
+        if math.dist(pos, pts[-1]) < math.dist(pos, pts[0]):
+            pts = list(reversed(pts))
+        verb = _verbinden(pos, pts[0], erlaubt, P) if out else None
+        if verb is not None and out:
+            out[-1].punkte += verb + pts
+        else:
+            out.append(Lauf(list(pts), art))
+        pos = pts[-1]
+    return out
+
+
+def digitalisiere(polys_je_farbe: dict[int, list[Polygon]], reihenfolge: list[int], P: Parameter,
+                  fuellwinkel: float | None = None):
+    bloecke = []
+    pos = (0.0, 0.0)
+    for c in reihenfolge:
+        polys = list(polys_je_farbe.get(c, []))
+        if not polys:
+            continue
+        block = Farbblock(c)
+        while polys:
+            pt = Point(pos)
+            i = min(range(len(polys)), key=lambda k: polys[k].distance(pt))
+            poly = polys.pop(i)
+            start = nearest_points(poly.exterior, pt)[0].coords[0]
+            obj = erzeuge_objekt(poly, P, start, fuellwinkel)
+            if obj.laeufe:
+                block.objekte.append(obj)
+                pos = obj.laeufe[-1].punkte[-1]
+        bloecke.append(block)
+    return bloecke
+
+
+def bestimme_reihenfolge(farben, anteile, label_ids):
+    """Große/helle Flächen zuerst, dunkle Details (Konturen, Schrift) zuletzt."""
+    from skimage.color import rgb2lab
+
+    def L(rgb):
+        return float(rgb2lab(np.array([[rgb]], float) / 255.0)[0, 0, 0])
+
+    def schluessel(c):
+        dunkel_detail = L(farben[c]) < 35 and anteile[c] < 0.35
+        return (1 if dunkel_detail else 0, -anteile[c])
+
+    return sorted(label_ids, key=schluessel)
+
+
+def masken_mit_ueberlappung(label_bild, reihenfolge, px_pro_mm, ueberlappung_mm):
+    """Jede Farbe läuft um 'ueberlappung' unter die später gestickten Farben,
+    damit keine Lücken (Blitzer) zwischen den Farben entstehen."""
+    r = max(1, int(round(ueberlappung_mm * px_pro_mm)))
+    kern = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+    masken = {}
+    for i, c in enumerate(reihenfolge):
+        m = (label_bild == c).astype(np.uint8)
+        spaeter = np.isin(label_bild, reihenfolge[i + 1:]).astype(np.uint8)
+        if spaeter.any():
+            m = m | (cv2.dilate(m, kern) & spaeter)
+        masken[c] = m
+    return masken

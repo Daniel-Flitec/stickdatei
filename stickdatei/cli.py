@@ -1,0 +1,200 @@
+"""Kommandozeile: Bild -> DST + Stickvorlage (PDF) + Vorschau (PNG) + Farbfolge (CSV)."""
+from __future__ import annotations
+
+import argparse
+import csv
+import os
+import sys
+
+import numpy as np
+import pyembroidery as pe
+from PIL import Image
+
+from . import colors as C
+from . import digitize as D
+from . import geometrie as G
+from .export import baue_muster, schreibe_dst
+from .loader import als_array, ist_vektor, lade_bild, seitenverhaeltnis
+from .vorlage import erstelle_vorlage
+from .vorschau import rendere
+
+PX_PRO_MM = 10.0  # 0,1 mm = DST-Auflösung
+
+
+def inhalt_rahmen(img, hintergrund_sticken=False):
+    """Begrenzungsrahmen des Motivs (ohne transparenten/einfarbigen Rand)."""
+    a = np.asarray(img).astype(np.int32)
+    rgb, al = a[:, :, :3], a[:, :, 3]
+    motiv = al >= 128
+    if not hintergrund_sticken:
+        rand = np.concatenate([rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]])
+        rand_al = np.concatenate([al[0], al[-1], al[:, 0], al[:, -1]]) >= 128
+        if rand_al.mean() > 0.5:
+            farbe = np.median(rand[rand_al], axis=0)
+            nahe = (np.abs(rand - farbe).sum(1) < 45)[rand_al].mean()
+            if nahe >= 0.6:
+                motiv &= np.abs(rgb - farbe).sum(2) >= 45
+    ys, xs = np.nonzero(motiv)
+    if len(xs) == 0:
+        return 0, 0, img.width, img.height
+    return xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
+
+
+def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_farben=12,
+                garne=("madeira", "isacord"), hintergrund_sticken=False, fuellwinkel=None,
+                dichte=None, ohne_unterlage=False, farben_hex=None, seite=0, log=print):
+    name = os.path.splitext(os.path.basename(eingabe))[0]
+    ausgabe_dir = ausgabe_dir or os.path.join(os.path.dirname(os.path.abspath(eingabe)), name + "_stick")
+    os.makedirs(ausgabe_dir, exist_ok=True)
+
+    # ---- Größe ----
+    ratio = seitenverhaeltnis(eingabe)
+    # Motiv (ohne Hintergrundrand) finden, damit die Größe für das Motiv gilt
+    vw = 800
+    vh = max(1, int(round(vw / ratio)))
+    probe = lade_bild(eingabe, vw, vh, seite)
+    x0, y0, x1, y1 = inhalt_rahmen(probe, hintergrund_sticken)
+    fx0, fy0, fx1, fy1 = x0 / vw, y0 / vh, x1 / vw, y1 / vh
+    motiv_ratio = ((fx1 - fx0) * ratio) / (fy1 - fy0)
+    if breite_mm is None and hoehe_mm is None:
+        breite_mm = 100.0
+    if breite_mm is None:
+        breite_mm = hoehe_mm * motiv_ratio
+    if hoehe_mm is None:
+        hoehe_mm = breite_mm / motiv_ratio
+    ges_w = breite_mm / (fx1 - fx0)
+    ges_h = hoehe_mm / (fy1 - fy0)
+    w_px, h_px = int(round(ges_w * PX_PRO_MM)), int(round(ges_h * PX_PRO_MM))
+    log(f"Lade {os.path.basename(eingabe)}, Motiv {breite_mm:.1f} x {hoehe_mm:.1f} mm ...")
+    img = lade_bild(eingabe, w_px, h_px, seite)
+    rand = int(1.5 * PX_PRO_MM)
+    img = img.crop((max(0, int(fx0 * w_px) - rand), max(0, int(fy0 * h_px) - rand),
+                    min(w_px, int(fx1 * w_px) + rand), min(h_px, int(fy1 * h_px) + rand)))
+    rgb, alpha = als_array(img)
+    vektor = ist_vektor(eingabe)
+
+    # ---- Farben ----
+    feste = [tuple(int(h.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4)) for h in farben_hex] if farben_hex else None
+    label, rgb_farben = C.reduziere_farben(rgb, alpha, max_farben=max_farben, glaetten=not vektor,
+                                           feste_farben=feste)
+    n = len(rgb_farben)
+    label = C.modusfilter(label, n, 1 if vektor else 2)
+    label = D.kleine_inseln_entfernen(label, n, int(0.6 * PX_PRO_MM ** 2))
+
+    hinweise = []
+    bg = None if hintergrund_sticken else C.finde_hintergrund(label)
+    if bg is not None:
+        hinweise.append(f"Hintergrundfarbe {'#%02X%02X%02X' % rgb_farben[bg]} wird nicht gestickt (Stoff bleibt sichtbar). "
+                        "Mit --hintergrund-sticken lässt sie sich mitsticken.")
+        label[label == bg] = -1
+
+    sichtbar = label >= 0
+    gesamt = max(int(sichtbar.sum()), 1)
+    anteile = {c: float((label == c).sum()) / gesamt for c in range(n)}
+    ids = [c for c in range(n) if anteile[c] > 0]
+
+    paletten = {k: C.lade_palette(k) for k in garne}
+    farben = {}
+    for c in ids:
+        f = C.Farbe(c, rgb_farben[c], anteile[c])
+        for k, pal in paletten.items():
+            f.garne[k] = C.naechstes_garn(f.rgb, pal)
+        farben[c] = f
+
+    reihenfolge = D.bestimme_reihenfolge(rgb_farben, anteile, ids)
+    log(f"{len(ids)} Stickfarben: " + ", ".join(
+        f"{farben[c].hex}->{farben[c].garne[garne[0]][0].nummer}" for c in reihenfolge))
+
+    # ---- Digitalisieren ----
+    P = D.Parameter()
+    if dichte:
+        P.fuell_abstand = dichte
+    P.unterlage = not ohne_unterlage
+    masken = D.masken_mit_ueberlappung(label, reihenfolge, PX_PRO_MM, P.ueberlappung)
+    polys = {c: G.maske_zu_polygonen(masken[c], PX_PRO_MM) for c in reihenfolge}
+    log("Digitalisiere ...")
+    bloecke = D.digitalisiere(polys, reihenfolge, P, fuellwinkel)
+    bloecke = [b for b in bloecke if b.objekte]
+
+    threads = {}
+    for c in reihenfolge:
+        g, _ = farben[c].garne[garne[0]]
+        t = pe.EmbThread()
+        t.set_color(*g.rgb)
+        t.description = g.name
+        t.catalog_number = g.nummer
+        t.brand = g.hersteller
+        threads[c] = t
+    pat, st = baue_muster(bloecke, threads, P)
+
+    dst_pfad = os.path.join(ausgabe_dir, name + ".dst")
+    schreibe_dst(pat, dst_pfad, name.upper())
+    log(f"DST geschrieben: {dst_pfad} ({st.stiche} Stiche, {st.farbwechsel} Farbwechsel, {st.fadenschnitte} Schnitte)")
+
+    # Kontrolle: DST wieder einlesen
+    pruef = pe.read_dst(dst_pfad)
+    n_st = sum(1 for s in pruef.stitches if (s[2] & pe.COMMAND_MASK) == pe.STITCH)
+    log(f"Kontrolle: DST enthält {n_st} Stiche, {pruef.count_color_changes()} Farbwechsel.")
+
+    # ---- Vorschau, Vorlage, Farbfolge ----
+    vorschau = rendere(pat, px_pro_mm=8)
+    vorschau.save(os.path.join(ausgabe_dir, name + "_vorschau.png"))
+    schritte = [rendere(pat, px_pro_mm=4, bis_block=i) for i in range(len(bloecke))]
+    original = Image.alpha_composite(Image.new("RGBA", img.size, (255, 255, 255, 255)), img).convert("RGB")
+
+    bloecke_idx = [b.farbe_index for b in bloecke]
+    with open(os.path.join(ausgabe_dir, name + "_farbfolge.csv"), "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow(["Nr", "Bildfarbe"] + [f"{C.PALETTEN_NAME[k]} Nr" for k in garne]
+                   + [f"{C.PALETTEN_NAME[k]} Name" for k in garne] + ["Stiche"])
+        for i, c in enumerate(bloecke_idx):
+            fa = farben[c]
+            w.writerow([i + 1, fa.hex] + [fa.garne[k][0].nummer for k in garne]
+                       + [fa.garne[k][0].name for k in garne] + [st.stiche_je_block[i]])
+
+    if not vektor:
+        hinweise.append("Vorlage war ein Rasterbild: Feine Details und Farbverläufe werden zu Flächen. "
+                        "Für beste Qualität eine Vektordatei (SVG/PDF/AI) verwenden.")
+    if st.stiche > 60000:
+        hinweise.append("Sehr hohe Stichzahl: Motiv verkleinern oder Farben reduzieren prüfen.")
+    hinweise.append("Vlies: Schneidvlies bei Maschenware (T-Shirt, Polo), Reißvlies bei fester Webware.")
+    hinweise.append("Vor der Serie einen Probestick auf dem Originalstoff machen.")
+
+    erstelle_vorlage(os.path.join(ausgabe_dir, name + "_stickvorlage.pdf"), name, os.path.basename(dst_pfad),
+                     st, farben, bloecke_idx, vorschau, original, schritte,
+                     list(garne),
+                     P, hinweise)
+    log(f"Fertig: {ausgabe_dir}")
+    return ausgabe_dir, st
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="stickdatei",
+                                 description="Bild (JPG/PNG/PDF/SVG/AI/EPS) in DST-Stickdatei mit Stickvorlage umwandeln.")
+    ap.add_argument("eingabe", nargs="+", help="Bilddatei(en)")
+    ap.add_argument("-b", "--breite", type=float, help="Breite in mm (Standard 100)")
+    ap.add_argument("--hoehe", type=float, help="Höhe in mm")
+    ap.add_argument("-f", "--farben", type=int, default=12, help="maximale Anzahl Farben (Standard 12)")
+    ap.add_argument("--feste-farben", help="Farben vorgeben, z. B. '#FF0000,#000000'")
+    ap.add_argument("-o", "--ausgabe", help="Ausgabeordner")
+    ap.add_argument("--garn", default="madeira,isacord", help="Garnsysteme: madeira, isacord")
+    ap.add_argument("--hintergrund-sticken", action="store_true", help="Hintergrundfarbe mitsticken")
+    ap.add_argument("--fuellwinkel", type=float, help="fester Winkel für Füllstich in Grad")
+    ap.add_argument("--dichte", type=float, help="Reihenabstand Füllstich in mm (Standard 0.42)")
+    ap.add_argument("--ohne-unterlage", action="store_true")
+    ap.add_argument("--seite", type=int, default=1, help="PDF-Seite (ab 1)")
+    a = ap.parse_args(argv)
+    garne = tuple(g.strip().lower() for g in a.garn.split(",") if g.strip())
+    for e in a.eingabe:
+        try:
+            konvertiere(e, a.ausgabe if len(a.eingabe) == 1 else None, a.breite, a.hoehe, a.farben, garne,
+                        a.hintergrund_sticken, a.fuellwinkel, a.dichte, a.ohne_unterlage,
+                        a.feste_farben.split(",") if a.feste_farben else None, a.seite - 1)
+        except Exception as ex:  # noqa: BLE001
+            print(f"FEHLER bei {e}: {ex}", file=sys.stderr)
+            if len(a.eingabe) == 1:
+                raise
+
+
+if __name__ == "__main__":
+    main()

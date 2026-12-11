@@ -1,0 +1,128 @@
+"""Stickobjekte -> pyembroidery-Muster -> DST. Mit Vernähstichen,
+Fadenschnitten und Farbwechseln."""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import pyembroidery as pe
+from shapely.ops import unary_union
+
+from . import geometrie as G
+from .digitize import Parameter, _verbinden
+
+
+@dataclass
+class Statistik:
+    stiche: int = 0
+    farbwechsel: int = 0
+    fadenschnitte: int = 0
+    spruenge: int = 0
+    breite_mm: float = 0
+    hoehe_mm: float = 0
+    stiche_je_block: list = field(default_factory=list)
+    arten_je_block: list = field(default_factory=list)
+
+
+def _vernaehen(p, q, laenge=0.6):
+    """Kleine Hin-und-her-Stiche Richtung q, damit der Faden hält."""
+    d = math.dist(p, q)
+    if d < 1e-6:
+        return [p]
+    ux, uy = (q[0] - p[0]) / d, (q[1] - p[1]) / d
+    a = (p[0] + ux * laenge, p[1] + uy * laenge)
+    return [p, a, p, a, p]
+
+
+def _filter_kurze(pts, min_stich):
+    if not pts:
+        return pts
+    out = [pts[0]]
+    for p in pts[1:]:
+        if math.dist(out[-1], p) >= min_stich:
+            out.append(p)
+    if out[-1] != pts[-1] and len(pts) > 1:
+        out[-1] = pts[-1]
+    return out
+
+
+def baue_muster(bloecke, farben_threads, P: Parameter):
+    """farben_threads: dict farbe_index -> pe.EmbThread"""
+    # Mittelpunkt des Motivs = Nullpunkt (Maschine startet in der Mitte)
+    alle = [p for b in bloecke for o in b.objekte for l in o.laeufe for p in l.punkte]
+    minx = min(p[0] for p in alle); maxx = max(p[0] for p in alle)
+    miny = min(p[1] for p in alle); maxy = max(p[1] for p in alle)
+    cx, cy = (minx + maxx) / 2, (miny + maxy) / 2
+
+    pat = pe.EmbPattern()
+    st = Statistik(breite_mm=maxx - minx, hoehe_mm=maxy - miny)
+
+    def u(p):  # mm -> 0,1 mm, zentriert
+        return ((p[0] - cx) * 10.0, (p[1] - cy) * 10.0)
+
+    pos = None
+    for bi, block in enumerate(bloecke):
+        pat.add_thread(farben_threads[block.farbe_index])
+        if bi > 0:
+            pat.add_command(pe.TRIM)
+            st.fadenschnitte += 1
+            pat.add_command(pe.COLOR_CHANGE)
+            st.farbwechsel += 1
+            pos = None
+        n_block = 0
+        arten = set()
+        laeufe = [(o, l) for o in block.objekte for l in o.laeufe]
+        rest_polys = [o.poly for o in block.objekte]
+        obj_vorher = None
+        for li, (obj, lauf) in enumerate(laeufe):
+            pts = _filter_kurze(lauf.punkte, P.min_stich)
+            if len(pts) < 2:
+                continue
+            arten.add(obj.art)
+            if obj is not obj_vorher and obj_vorher is not None:
+                rest_polys = rest_polys[1:] if rest_polys and rest_polys[0] is obj_vorher.poly else [
+                    p for p in rest_polys if p is not obj_vorher.poly]
+            obj_vorher = obj
+            verbunden = False
+            if pos is not None:
+                erlaubt = unary_union(rest_polys).buffer(0.1) if rest_polys else None
+                verb = _verbinden(pos, pts[0], erlaubt, P)
+                if verb is not None:
+                    for p in verb:
+                        pat.add_stitch_absolute(pe.STITCH, *u(p)); n_block += 1
+                    verbunden = True
+                else:
+                    # Vernähen, ggf. schneiden, springen
+                    for p in _vernaehen(pos, prev_pt)[1:]:
+                        pat.add_stitch_absolute(pe.STITCH, *u(p)); n_block += 1
+                    if math.dist(pos, pts[0]) > P.sprung_trim_ab:
+                        pat.add_command(pe.TRIM)
+                        st.fadenschnitte += 1
+                    pat.add_stitch_absolute(pe.JUMP, *u(pts[0]))
+                    st.spruenge += 1
+            else:
+                pat.add_stitch_absolute(pe.JUMP, *u(pts[0]))
+                st.spruenge += 1
+            if not verbunden:
+                for p in _vernaehen(pts[0], pts[1]):
+                    pat.add_stitch_absolute(pe.STITCH, *u(p)); n_block += 1
+                pts = pts[1:]
+            for p in pts:
+                pat.add_stitch_absolute(pe.STITCH, *u(p)); n_block += 1
+            pos = pts[-1]
+            prev_pt = pts[-2] if len(pts) > 1 else pts[-1]
+        if pos is not None:
+            for p in _vernaehen(pos, prev_pt)[1:]:
+                pat.add_stitch_absolute(pe.STITCH, *u(p)); n_block += 1
+        st.stiche_je_block.append(n_block)
+        st.arten_je_block.append(sorted(arten))
+        st.stiche += n_block
+    pat.add_command(pe.TRIM)
+    st.fadenschnitte += 1
+    pat.add_command(pe.END)
+    return pat, st
+
+
+def schreibe_dst(pat, pfad, label="STICK"):
+    pat.extras["name"] = label[:16]
+    pe.write_dst(pat, pfad, {"extended header": True, "trim_at": 3})

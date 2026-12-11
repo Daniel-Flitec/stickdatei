@@ -1,0 +1,9 @@
+pyembroidery>=1.5
+numpy
+opencv-python-headless
+scikit-image
+shapely>=2.0
+pymupdf
+pillow
+reportlab
+scipy

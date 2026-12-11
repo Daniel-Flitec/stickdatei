@@ -1,0 +1,2 @@
+Die Garnpaletten (*.gpl) stammen aus dem Projekt Ink/Stitch
+(https://github.com/inkstitch/inkstitch, Ordner palettes/) und stehen unter GPL-3.0.
