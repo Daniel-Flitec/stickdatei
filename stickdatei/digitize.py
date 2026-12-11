@@ -25,7 +25,7 @@ class Parameter:
     zugausgleich_satin: float = 0.25
     geradstich_laenge: float = 1.8
     duenn_unter: float = 0.6         # schmaler als das -> Steppstich
-    linie_unter: float = 0.45        # typische Strichbreite darunter -> Steppstich (feine Linien)
+    linie_unter: float = 0.80        # typische Strichbreite darunter -> Steppstich/Dreifachstich (feine Linien, kleine Schrift)
     schmal_satin_bis: float = 1.2    # typische Strichbreite bis hier -> schmale Satinsäulen
     ueberlappung: float = 0.30       # mm, um die frühere Farben unter spätere laufen
     unterlage: bool = True
@@ -168,22 +168,45 @@ def strichbreite(poly: Polygon) -> float:
 def erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | None):
     breite = G.max_breite_mm(poly)
     strich = strichbreite(poly)
-    if breite < P.duenn_unter or (strich < P.linie_unter and breite < 2 * P.duenn_unter + 0.4):
+    if breite < P.duenn_unter or (strich < P.linie_unter and breite < max(1.6, 2.5 * strich)):
         obj = Objekt(poly, "gerad", 0)
-        netz = G.mittellinien_netz(poly)
-        if netz is not None:
-            if math.dist(start, netz[-1]) < math.dist(start, netz[0]):
-                netz = list(reversed(netz))
+        schritte = G.mittellinien_netz(poly, mit_kanten=True)
+        if schritte:
             # Steppstich auf der Mittellinie; ab 0,35 mm Linienbreite als
-            # Dreifachstich, damit die Linie kräftig genug wird
-            if strich >= 0.35:
-                obj.laeufe.append(Lauf(G.bohnenstich(netz, P.geradstich_laenge), "gerad"))
-            else:
-                obj.laeufe.append(Lauf(G.geradstich(netz, P.geradstich_laenge), "gerad"))
+            # Dreifachstich, damit die Linie kräftig genug wird. Rückwege nur
+            # einfach, damit an Kreuzungen nicht zu viele Einstiche entstehen.
+            laenge = 1.5 if breite < 1.2 else P.geradstich_laenge
+            pts = []
+            for weg, neu, _ in schritte:
+                lw = LineString(weg)
+                # lange Linien gerade ziehen (Knick an Kreuzungen entfernen),
+                # kurze Schriftbögen fein lassen
+                gross = math.dist(poly.bounds[:2], poly.bounds[2:]) > 15
+                weg = list(lw.simplify(0.3 if (gross or lw.length > 8) else 0.1).coords)
+                if neu and strich >= 0.35:
+                    teil = G.bohnenstich(weg, laenge)
+                else:
+                    teil = G.geradstich(weg, laenge if neu else 2.5)
+                pts += teil if not pts else teil[1:]
+            obj.laeufe.append(Lauf(pts, "gerad"))
         else:
             ring = G.ring_ab_punkt(list(poly.exterior.coords), start)
             obj.laeufe.append(Lauf(G.geradstich(ring, P.geradstich_laenge), "gerad"))
         return obj
+
+    # Dichte an die Elementbreite anpassen: schmale Säulen lockerer (sonst
+    # Fadenriss durch zu viele Einstiche), breite Satins etwas dichter
+    # (sonst scheint der Stoff durch). Basis ist der Wert des Stoffprofils.
+    from dataclasses import replace as _ersetze
+    if strich < 1.0:
+        P = _ersetze(P, satin_abstand=max(P.satin_abstand, 0.50))
+    elif strich < 2.0:
+        P = _ersetze(P, satin_abstand=max(P.satin_abstand, 0.45))
+    elif strich > 4.0:
+        P = _ersetze(P, satin_abstand=max(0.36, P.satin_abstand - 0.03))
+    if breite < 4.0:
+        # kleine Füllflächen: etwas lockerer, kürzere Stiche
+        P = _ersetze(P, fuell_abstand=P.fuell_abstand + 0.03, fuell_stichlaenge=min(P.fuell_stichlaenge, 3.0))
 
     # Kleine Schrift / schmale Striche (bis ca. 1,2 mm): schmale Satinsäulen
     # entlang der Mittellinie, funktioniert für jede Buchstabenform

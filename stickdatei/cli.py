@@ -13,10 +13,11 @@ from PIL import Image
 from . import colors as C
 from . import digitize as D
 from . import geometrie as G
-from .export import baue_muster, schreibe_dst
+from .export import GRENZE_EINSTICHE, baue_muster, dichte_pruefung, schreibe_dst
 from .loader import als_array, ist_vektor, lade_bild, seitenverhaeltnis
 from .vorlage import erstelle_vorlage
 from .vorschau import rendere
+from .vektor import schreibe_svg
 from . import stoffe as S
 
 PX_PRO_MM = 10.0  # 0,1 mm = DST-Auflösung
@@ -105,10 +106,12 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
     breite_mm, hoehe_mm = zielgroesse(motiv_ratio, breite_mm, hoehe_mm)
     ges_w = breite_mm / (fx1 - fx0)
     ges_h = hoehe_mm / (fy1 - fy0)
-    w_px, h_px = int(round(ges_w * PX_PRO_MM)), int(round(ges_h * PX_PRO_MM))
+    # Feine Details brauchen Auflösung: bis 200 mm mit 0,05 mm je Pixel arbeiten
+    PX = PX_PRO_MM * 2 if max(breite_mm, hoehe_mm) <= 200 else PX_PRO_MM
+    w_px, h_px = int(round(ges_w * PX)), int(round(ges_h * PX))
     log(f"Lade {os.path.basename(eingabe)}, Motiv {breite_mm:.1f} x {hoehe_mm:.1f} mm ...")
     img = lade_bild(eingabe, w_px, h_px, seite)
-    rand = int(1.5 * PX_PRO_MM)
+    rand = int(1.5 * PX)
     img = img.crop((max(0, int(fx0 * w_px) - rand), max(0, int(fy0 * h_px) - rand),
                     min(w_px, int(fx1 * w_px) + rand), min(h_px, int(fy1 * h_px) + rand)))
     rgb, alpha = als_array(img)
@@ -117,10 +120,10 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
     # ---- Farben ----
     feste = [tuple(int(h.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4)) for h in farben_hex] if farben_hex else None
     label, rgb_farben = C.reduziere_farben(rgb, alpha, max_farben=max_farben, glaetten=not vektor,
-                                           feste_farben=feste)
+                                           feste_farben=feste, px_pro_mm=PX)
     n = len(rgb_farben)
-    label = C.modusfilter(label, n, 1 if vektor else 2)
-    label = D.kleine_inseln_entfernen(label, n, int(0.6 * PX_PRO_MM ** 2))
+    label = C.modusfilter(label, n, 1)
+    label = D.kleine_inseln_entfernen(label, n, int(0.15 * PX ** 2))
 
     hinweise = []
     bg = None if hintergrund_sticken else C.finde_hintergrund(label)
@@ -179,8 +182,14 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
     if dichte:
         P.fuell_abstand = dichte
     P.unterlage = not ohne_unterlage
-    masken = D.masken_mit_ueberlappung(label, reihenfolge, PX_PRO_MM, P.ueberlappung)
-    polys = {c: G.maske_zu_polygonen(masken[c], PX_PRO_MM) for c in reihenfolge}
+    # ---- Vektorisieren: saubere Konturen als SVG, daraus wird gestickt ----
+    log("Vektorisiere ...")
+    rein = {c: G.maske_zu_polygonen((label == c).astype(np.uint8), PX) for c in reihenfolge}
+    svg_pfad = os.path.join(ausgabe_dir, name + "_vektor.svg")
+    schreibe_svg(svg_pfad, rein, {c: farben[c].hex for c in reihenfolge}, reihenfolge, name)
+    log(f"Vektordatei: {svg_pfad}")
+    masken = D.masken_mit_ueberlappung(label, reihenfolge, PX, P.ueberlappung)
+    polys = {c: G.maske_zu_polygonen(masken[c], PX) for c in reihenfolge}
     log("Digitalisiere ...")
     bloecke = D.digitalisiere(polys, reihenfolge, P, fuellwinkel)
     bloecke = [b for b in bloecke if b.objekte]
@@ -224,6 +233,14 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
     if not vektor:
         hinweise.append("Vorlage war ein Rasterbild: Feine Details und Farbverläufe werden zu Flächen. "
                         "Für beste Qualität eine Vektordatei (SVG/PDF/AI) verwenden.")
+    max_d, anteil = dichte_pruefung(pat)
+    st.max_einstiche = max_d
+    log(f"Dichteprüfung: max. {max_d:.0f} Einstiche/mm², {anteil * 100:.1f} % der Fläche über {GRENZE_EINSTICHE}")
+    if anteil > 0.01:
+        hinweise.append(f"Dichte: An {anteil * 100:.1f} % der Fläche mehr als {GRENZE_EINSTICHE} Einstiche/mm² "
+                        "(z. B. Kreuzungen, Überlappungen). Beim Probestick auf Fadenriss achten.")
+    else:
+        hinweise.append(f"Dichte geprüft: höchstens {max_d:.0f} Einstiche/mm², keine kritischen Stellen.")
     if st.stiche > 60000:
         hinweise.append("Sehr hohe Stichzahl: Motiv verkleinern oder Farben reduzieren prüfen.")
     hinweise.append(f"Stoff: {stoff.name}. Vlies: {stoff.vlies}. Abdeckfolie oben: {stoff.topping}. Nadel: {stoff.nadel}.")

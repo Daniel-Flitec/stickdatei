@@ -79,6 +79,7 @@ def reduziere_farben(
     merge_delta: float = 9.0,
     glaetten: bool = True,
     feste_farben: list[tuple[int, int, int]] | None = None,
+    px_pro_mm: float = 10.0,
 ) -> tuple[np.ndarray, list[tuple[int, int, int]]]:
     """Reduziert das Bild auf wenige Flächenfarben.
 
@@ -90,8 +91,10 @@ def reduziere_farben(
     if glaetten:
         # Kantenerhaltend glätten: entfernt JPEG-Artefakte und Rauschen,
         # Konturen bleiben scharf.
-        arbeit = cv2.bilateralFilter(arbeit, 9, 40, 9)
-        arbeit = cv2.pyrMeanShiftFiltering(arbeit, 6, 18)
+        # Radius in Pixeln klein halten (~0,15 mm), damit feine Linien bleiben
+        r = max(2, int(round(0.15 * px_pro_mm)))
+        arbeit = cv2.bilateralFilter(arbeit, 2 * r + 1, 40, r)
+        arbeit = cv2.pyrMeanShiftFiltering(arbeit, r, 18)
 
     lab = _lab(arbeit.reshape(-1, 3)).reshape(h, w, 3).astype(np.float32)
     pix = lab[sichtbar]
@@ -109,16 +112,23 @@ def reduziere_farben(
         cv2.setRNGSeed(0)
         _, _, zentren = cv2.kmeans(stichprobe, max(k, 1), None, crit, 4, cv2.KMEANS_PP_CENTERS)
 
-    def zuordnen(z):
-        # Nächstes Zentrum in Lab (euklidisch reicht für die Zuordnung)
-        d = ((pix[:, None, :] - z[None, :, :]) ** 2).sum(-1)
-        return d.argmin(1)
+    rng = np.random.default_rng(1)
+    probe = pix if len(pix) <= 300_000 else pix[rng.choice(len(pix), 300_000, replace=False)]
+
+    def zuordnen(z, werte=None):
+        # Nächstes Zentrum in Lab (euklidisch reicht), blockweise wegen Speicher
+        werte = probe if werte is None else werte
+        out = np.empty(len(werte), np.int32)
+        for i in range(0, len(werte), 200_000):
+            blk = werte[i:i + 200_000]
+            out[i:i + 200_000] = ((blk[:, None, :] - z[None, :, :]) ** 2).sum(-1).argmin(1)
+        return out
 
     lab_z = zentren.copy()
     if not feste_farben:
         while True:
             lbl = zuordnen(lab_z)
-            anteile = np.bincount(lbl, minlength=len(lab_z)) / len(pix)
+            anteile = np.bincount(lbl, minlength=len(lab_z)) / len(probe)
             # Kleine Cluster (meist Kantenpixel / Antialiasing) entfernen
             klein = np.where(anteile < min_anteil)[0]
             if len(lab_z) > 1 and len(klein):
@@ -143,11 +153,13 @@ def reduziere_farben(
         for c in range(len(lab_z)):
             m = lbl == c
             if m.any():
-                lab_z[c] = np.median(pix[m], axis=0)
+                lab_z[c] = np.median(probe[m], axis=0)
 
-    lbl = zuordnen(lab_z)
+    lbl = zuordnen(lab_z, pix)
     label_bild = np.full((h, w), -1, np.int32)
     label_bild[sichtbar] = lbl
+    if not feste_farben:
+        label_bild = _zwischenfarben_entfernen(label_bild, lab, lab_z, px_pro_mm)
 
     # Farbwerte aus dem Originalbild (nicht dem geglätteten) als Median
     farben = []
@@ -184,3 +196,42 @@ def finde_hintergrund(label_bild: np.ndarray) -> int | None:
     if anz[i] / len(rand) >= 0.6:
         return int(werte[i])
     return None
+
+
+def _zwischenfarben_entfernen(label_bild, lab, lab_z, px_pro_mm):
+    """Kantenfarben (Antialiasing, z. B. Grau zwischen Schwarz und Weiß)
+    erkennen und den Pixel der näheren Nachbarfarbe zuschlagen.
+    Merkmal: Farbe liegt zwischen zwei anderen und bildet nur schmale Säume."""
+    n = len(lab_z)
+    if n < 3:
+        return label_bild
+    z = lab_z.astype(np.float64)
+    dist = np.sqrt(((z[:, None, :] - z[None, :, :]) ** 2).sum(-1))
+    k = max(1, int(round(0.12 * px_pro_mm)))
+    kern = np.ones((3, 3), np.uint8)
+    out = label_bild.copy()
+    for c in range(n):
+        m = (label_bild == c).astype(np.uint8)
+        anz = int(m.sum())
+        if anz == 0:
+            continue
+        kern_rest = cv2.erode(m, kern, iterations=k).sum() / anz
+        if kern_rest > 0.25:
+            continue  # echte Fläche, kein Saum
+        # liegt c zwischen zwei anderen Farben?
+        bestes = None
+        for a in range(n):
+            for b in range(a + 1, n):
+                if c in (a, b):
+                    continue
+                umweg = dist[a, c] + dist[c, b]
+                if umweg <= dist[a, b] * 1.15 and (bestes is None or umweg / dist[a, b] < bestes[0]):
+                    bestes = (umweg / dist[a, b], a, b)
+        if bestes is None:
+            continue
+        _, a, b = bestes
+        pix = m.astype(bool)
+        da = ((lab[pix] - z[a]) ** 2).sum(-1)
+        db = ((lab[pix] - z[b]) ** 2).sum(-1)
+        out[pix] = np.where(da <= db, a, b)
+    return out

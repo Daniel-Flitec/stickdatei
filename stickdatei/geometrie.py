@@ -15,9 +15,19 @@ from shapely.validation import make_valid
 # Maske -> Polygone
 # --------------------------------------------------------------------------
 
-def maske_zu_polygonen(maske: np.ndarray, px_pro_mm: float, glaettung_mm: float = 0.08,
-                       min_flaeche_mm2: float = 0.4) -> list[Polygon]:
-    m = (maske > 0).astype(np.uint8) * 255
+def maske_zu_polygonen(maske: np.ndarray, px_pro_mm: float, glaettung_mm: float = 0.04,
+                       min_flaeche_mm2: float = 0.15, vektorisieren: bool = True) -> list[Polygon]:
+    """Maske -> Polygone in mm. Mit vektorisieren=True werden die Pixelstufen
+    vorher weich nachgezeichnet (doppelte Auflösung, Kanten-Interpolation),
+    so entstehen glatte Vektorkonturen wie aus einem Zeichenprogramm."""
+    if vektorisieren:
+        f = 3
+        m = cv2.resize((maske > 0).astype(np.float32), None, fx=f, fy=f, interpolation=cv2.INTER_CUBIC)
+        m = cv2.GaussianBlur(m, (0, 0), 0.5 * f)
+        m = (m >= 0.5).astype(np.uint8) * 255
+        px_pro_mm = px_pro_mm * f
+    else:
+        m = (maske > 0).astype(np.uint8) * 255
     konturen, hier = cv2.findContours(m, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
     if hier is None:
         return []
@@ -620,7 +630,7 @@ def satin_netz(poly: Polygon, dichte: float, zugausgleich: float, max_breite: fl
     return pts if len(pts) >= 2 else None
 
 
-def strich_breite(poly: Polygon, px_pro_mm: float = 20.0) -> float:
+def strich_breite(poly: Polygon, px_pro_mm: float = 40.0) -> float:
     """Typische Strichbreite: 2 × Median des Randabstands auf der Mittellinie.
     Robust gegen Kreuzungen, Knoten und unruhige Kanten."""
     from skimage.morphology import skeletonize

@@ -126,3 +126,18 @@ def baue_muster(bloecke, farben_threads, P: Parameter):
 def schreibe_dst(pat, pfad, label="STICK"):
     pat.extras["name"] = label[:16]
     pe.write_dst(pat, pfad, {"extended header": True, "trim_at": 3})
+
+
+def dichte_pruefung(pat, zelle_mm=1.0):
+    """Einstiche je mm² (1-mm-Raster). Rückgabe: (Maximum, Anteil Zellen > Grenze)."""
+    import numpy as np
+    pts = np.array([(x, y) for x, y, c in pat.stitches if (c & pe.COMMAND_MASK) == pe.STITCH], float) / 10.0
+    if len(pts) == 0:
+        return 0, 0.0
+    idx = np.floor((pts - pts.min(0)) / zelle_mm).astype(int)
+    _, anz = np.unique(idx, axis=0, return_counts=True)
+    anz = anz / (zelle_mm ** 2)
+    return float(anz.max()), float((anz > GRENZE_EINSTICHE).mean())
+
+
+GRENZE_EINSTICHE = 16  # mehr Einstiche je mm² -> Risiko Fadenriss / Stoffschaden

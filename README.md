@@ -39,11 +39,16 @@ stickdatei logo.pdf -b 70 --hintergrund-sticken --dichte 0.40 --fuellwinkel 45
 
 ## Was das Programm automatisch macht
 
+- **Vektorisieren:** Jedes Bild wird zuerst in saubere Vektorformen umgewandelt (`NAME_vektor.svg`, eine Ebene je Garnfarbe).
+  Gestickt wird aus diesen Formen. Rasterbilder werden dazu mit 0,05 mm je Pixel ausgewertet, Kantenfarben (Antialiasing) werden entfernt.
+- **Stoffart** wird abgefragt (`--stoff`): Dichte, Zugausgleich, Stichlänge, Unterlage, Vlies, Folie und Nadel richten sich danach.
+- **Dichte je Element:** schmale Satinsäulen lockerer, breite dichter, kleine Flächen lockerer. Danach Prüfung der Einstiche je mm².
+
 - **Farben** aus dem Bild übernehmen (Farbreduktion im Lab-Farbraum), ähnliche Töne zusammenfassen, Kantenpixel entfernen.
   Jede Farbe wird dem nächsten Garn aus **Madeira Polyneon** und **Isacord** zugeordnet (CIEDE2000). Deutliche Abweichungen sind auf dem Produktionsblatt mit (!) markiert.
 - **Hintergrund** (einfarbiger Rand oder Transparenz) wird erkannt und nicht gestickt.
 - **Stichart je Fläche:**
-  - schmale Linien unter 1 mm → Steppstich
+  - feine Linien und kleine Schrift (Strichbreite unter 0,8 mm) → Steppstich bzw. Dreifachstich auf der Mittellinie
   - Striche bis 7 mm Breite → Satinstich, bei gebogenen Formen entlang der Mittellinie (Schrift, Bögen, Ringe)
   - breitere Flächen → Füllstich (Tatami, Ziegelmuster, 0,42 mm)
 - **Unterlage** (Konturlauf + Gitter bei Flächen, Mittellauf bei Satin), **Zugausgleich** (0,20/0,25 mm),

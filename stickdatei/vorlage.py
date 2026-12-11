@@ -84,8 +84,9 @@ def erstelle_vorlage(pfad, titel, dst_name, st, farben, bloecke_farbe_idx, vorsc
         ["Laufzeit ca.", f"{laufzeit:.0f} min (800 St./min)"],
         ["Nullpunkt", "Motivmitte"],
         ["Fülldichte", f"{P.fuell_abstand:.2f} mm"],
-        ["Satindichte", f"{P.satin_abstand:.2f} mm"],
+        ["Satindichte", f"{P.satin_abstand:.2f} mm (schmale Säulen lockerer)"],
         ["Zugausgleich", f"{P.zugausgleich_fuell:.2f} / {P.zugausgleich_satin:.2f} mm"],
+        ["Max. Dichte", f"{getattr(st, 'max_einstiche', 0):.0f} Einstiche/mm²"],
     ]
     t_daten = Table([[Paragraph(a, KLEIN_B), Paragraph(b, KLEIN)] for a, b in daten],
                     colWidths=[30 * mm, 38 * mm])
