@@ -64,7 +64,7 @@ stickdatei logo.pdf -b 70 --hintergrund-sticken --dichte 0.40 --fuellwinkel 45
 - Satin-Dichte automatisch nach Säulenbreite (schmal lockerer, breit dichter)
 - Kurze Stiche an Innenkurven (keine Fadenhäufung)
 - Auto-Split langer Satinstiche mit versetzten Einstichen
-- Fadenschnitt bei Verbindungen über 2 mm
+- Fadenschnitt erst ab 3 mm Abstand (Wilcom/BERNINA: kürzere Verbindungen sind meist unsichtbar); darunter kurzer Sprung ohne Schnitt und ohne Vernähknoten, Buchstaben beginnen am nächstgelegenen Punkt
 - Stoffprofile wie die Stoffauswahl in BERNINA
 - Optional `--bernina-exp`: zusätzlich EXP + INF (BERNINA-Maschinenformat mit Garnfarben)
 

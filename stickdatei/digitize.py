@@ -33,7 +33,7 @@ class Parameter:
     unterlage: bool = True
     unterlage_abstand: float = 2.0
     gitter_unterlage: bool = True
-    sprung_trim_ab: float = 2.0      # Sprünge länger als das -> Fadenschnitt
+    sprung_trim_ab: float = 3.0      # Sprünge länger als das -> Fadenschnitt (Wilcom/BERNINA: < 3 mm meist unsichtbar)
     verbinde_max: float = 12.0       # bis zu dieser Länge innerhalb der Fläche laufen statt springen
     min_stich: float = 0.25
 
@@ -183,14 +183,14 @@ def erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | None
         if P.min_satin > 0:
             breiter = poly.buffer(max(0.0, (P.min_satin - strich) / 2), join_style=1)
             if isinstance(breiter, Polygon) and not breiter.is_empty:
-                pts = G.satin_netz(breiter, max(P.satin_abstand, 0.42), 0.05, max(1.6, P.min_satin + 0.4))
+                pts = G.satin_netz(breiter, max(P.satin_abstand, 0.42), 0.05, max(1.6, P.min_satin + 0.4), start_pt=start)
                 if pts:
                     obj = Objekt(breiter, "satin", 0)
                     obj.laeufe = [Lauf(pts, "satin")]
                     return obj
     if linienartig:
         obj = Objekt(poly, "gerad", 0)
-        schritte = G.mittellinien_netz(poly, mit_kanten=True)
+        schritte = G.mittellinien_netz(poly, mit_kanten=True, start_pt=start)
         if schritte:
             # Steppstich auf der Mittellinie; ab 0,35 mm Linienbreite als
             # Dreifachstich, damit die Linie kräftig genug wird. Rückwege nur
@@ -232,7 +232,7 @@ def erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | None
     # entlang der Mittellinie, funktioniert für jede Buchstabenform
     if strich < P.schmal_satin_bis and breite < 2.2:
         zug = min(P.zugausgleich_satin, 0.06 if strich < 1.0 else 0.12)
-        pts = G.satin_netz(poly, P.satin_abstand, zug, max(1.6, breite + 0.2))
+        pts = G.satin_netz(poly, P.satin_abstand, zug, max(1.6, breite + 0.2), start_pt=start)
         if pts:
             if math.dist(start, pts[-1]) < math.dist(start, pts[0]):
                 pass  # Reihenfolge der Äste bleibt; Start ist der erste Ast

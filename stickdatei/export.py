@@ -92,12 +92,18 @@ def baue_muster(bloecke, farben_threads, P: Parameter):
                         pat.add_stitch_absolute(pe.STITCH, *u(p)); n_block += 1
                     verbunden = True
                 else:
-                    # Vernähen, ggf. schneiden, springen
-                    for p in _vernaehen(pos, prev_pt)[1:]:
-                        pat.add_stitch_absolute(pe.STITCH, *u(p)); n_block += 1
-                    if math.dist(pos, pts[0]) > P.sprung_trim_ab:
+                    # Abstand bis zum nächsten Objekt (z. B. nächster Buchstabe):
+                    # über P.sprung_trim_ab -> vernähen + Fadenschnitt,
+                    # darunter -> kurzer Sprung ohne Schnitt und ohne Vernähknoten
+                    # (Knoten wären bei kleiner Schrift als Punkte sichtbar)
+                    schneiden = math.dist(pos, pts[0]) > P.sprung_trim_ab
+                    if schneiden:
+                        for p in _vernaehen(pos, prev_pt)[1:]:
+                            pat.add_stitch_absolute(pe.STITCH, *u(p)); n_block += 1
                         pat.add_command(pe.TRIM)
                         st.fadenschnitte += 1
+                    else:
+                        verbunden = True  # kein neuer Vernähknoten nötig
                     pat.add_stitch_absolute(pe.JUMP, *u(pts[0]))
                     st.spruenge += 1
             else:

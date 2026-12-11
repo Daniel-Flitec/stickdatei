@@ -466,7 +466,7 @@ def satin_mittellinie(poly: Polygon, dichte: float, zugausgleich: float, max_bre
     return out, unterlage
 
 
-def mittellinien_netz(poly: Polygon, px_pro_mm: float = 20.0, mit_kanten: bool = False):
+def mittellinien_netz(poly: Polygon, px_pro_mm: float = 20.0, mit_kanten: bool = False, start_pt=None):
     """Für feine, verzweigte Linien (z. B. Gitter): Mittellinie als ein
     durchgehender Weg (Tiefensuche, Rückwege laufen über schon gestickte
     Linien). Rückgabe: Punktliste in mm oder None."""
@@ -511,7 +511,14 @@ def mittellinien_netz(poly: Polygon, px_pro_mm: float = 20.0, mit_kanten: bool =
     for i, w in enumerate(kanten):
         adj.setdefault(w[0], []).append((i, False))
         adj.setdefault(w[-1], []).append((i, True))
-    start = min(adj, key=lambda p: len(adj[p]))  # möglichst an einem Ende beginnen
+    if start_pt is not None:
+        # am Knoten beginnen, der dem letzten Stich am nächsten liegt (kurze
+        # Verbindung zum vorigen Buchstaben -> kein Fadenschnitt nötig)
+        sx = (start_pt[0] - ox) * px_pro_mm + 3
+        sy = (start_pt[1] - oy) * px_pro_mm + 3
+        start = min(adj, key=lambda p: (p[1] - sx) ** 2 + (p[0] - sy) ** 2)
+    else:
+        start = min(adj, key=lambda p: len(adj[p]))  # möglichst an einem Ende beginnen
     benutzt = set()
     pfad = [start]
 
@@ -613,11 +620,11 @@ def satin_entlang(linie: LineString, poly: Polygon, dichte: float, zugausgleich:
     return kurze_stiche(out)
 
 
-def satin_netz(poly: Polygon, dichte: float, zugausgleich: float, max_breite: float):
+def satin_netz(poly: Polygon, dichte: float, zugausgleich: float, max_breite: float, start_pt=None):
     """Schmale Satinsäulen entlang aller Äste der Mittellinie (für kleine
     Schrift mit beliebiger Buchstabenform). Rückwege laufen als Steppstich
     unter bereits gestickten Säulen."""
-    schritte = mittellinien_netz(poly, 20.0, mit_kanten=True)
+    schritte = mittellinien_netz(poly, 20.0, mit_kanten=True, start_pt=start_pt)
     if not schritte:
         return None
     pts = []
