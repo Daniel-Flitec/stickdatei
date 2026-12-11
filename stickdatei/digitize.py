@@ -181,9 +181,12 @@ def erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | None
         # Schrift als schmale Satinsäule mit Mindestbreite (Standard 1,0 mm),
         # statt als dünner Steppstich
         if P.min_satin > 0:
-            breiter = poly.buffer(max(0.0, (P.min_satin - strich) / 2), join_style=1)
+            # lange feine Linien (z. B. Gitter) bleiben schlanker als Schrift,
+            # wie im Profi-Stick: 0,8 mm reichen dort für saubere Deckung
+            ziel = min(P.min_satin, 0.8) if diag > 15 else P.min_satin
+            breiter = poly.buffer(max(0.0, (ziel - strich) / 2), join_style=1)
             if isinstance(breiter, Polygon) and not breiter.is_empty:
-                pts = G.satin_netz(breiter, max(P.satin_abstand, 0.42), 0.05, max(1.6, P.min_satin + 0.4), start_pt=start)
+                pts = G.satin_netz(breiter, max(P.satin_abstand, 0.42), 0.05, max(1.6, ziel + 0.4), start_pt=start)
                 if pts:
                     obj = Objekt(breiter, "satin", 0)
                     obj.laeufe = [Lauf(pts, "satin")]

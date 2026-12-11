@@ -235,3 +235,8 @@ def _zwischenfarben_entfernen(label_bild, lab, lab_z, px_pro_mm):
         db = ((lab[pix] - z[b]) ** 2).sum(-1)
         out[pix] = np.where(da <= db, a, b)
     return out
+
+
+def delta_e(rgb1, rgb2) -> float:
+    a = _lab(np.array([rgb1])); b = _lab(np.array([rgb2]))
+    return float(deltaE_ciede2000(a, b)[0])

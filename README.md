@@ -34,6 +34,7 @@ stickdatei logo.svg -b 90                 # Motiv 90 mm breit, Höhe proportiona
 stickdatei logo.png --hoehe 50 -f 6       # 50 mm hoch, höchstens 6 Farben
 stickdatei logo.png -b 100 --hoehe 80     # passt proportional in 100 × 80 mm
 stickdatei foto.jpg -b 80 --feste-farben "#C8102E,#FFFFFF,#111111"
+stickdatei logo.jpg -b 100 --stoff strick --stofffarbe anthrazit
 stickdatei logo.pdf -b 70 --hintergrund-sticken --dichte 0.40 --fuellwinkel 45
 ```
 
@@ -54,6 +55,8 @@ stickdatei logo.pdf -b 70 --hintergrund-sticken --dichte 0.40 --fuellwinkel 45
   - breitere Flächen → Füllstich (Tatami, Ziegelmuster, 0,42 mm)
 - **Unterlage** (Konturlauf + Gitter bei Flächen, Mittellauf bei Satin), **Zugausgleich** (0,20/0,25 mm),
   **Überlappung** 0,3 mm zwischen Farben gegen Blitzer.
+- **Kontrastfarbe:** Mit `--stofffarbe` (z. B. `anthrazit`) werden Garne, die sich kaum vom Stoff abheben, durch Weiß bzw. Schwarz ersetzt; die Vorschau zeigt dann die Stofffarbe.
+- **Farbregel:** Jede Garnfarbe wird nur einmal komplett gestickt (erst alles Blau, dann Rot, …). Kein Zurückwechseln. Bildfarben mit derselben Garnnummer werden zusammengelegt.
 - **Reihenfolge:** große/helle Flächen zuerst, dunkle Details (Konturen, Schrift) zuletzt; Objekte nach kürzestem Weg.
   Verbindungen laufen, wo möglich, verdeckt unter noch nicht gestickten Flächen, sonst Vernähen + Fadenschnitt.
 - **Kontrolle:** Die DST wird nach dem Schreiben wieder eingelesen und geprüft.

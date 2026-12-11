@@ -33,11 +33,14 @@ def main():
     farben = tk.StringVar(value="12")
     hg = tk.BooleanVar(value=False)
     exp = tk.BooleanVar(value=False)
+    stofffarbe = tk.StringVar(value="")
     ttk.Label(frm, text="Die Endgröße wird für jedes Bild einzeln abgefragt.").grid(row=3, column=0, columnspan=2, sticky="w", pady=(12, 0))
     ttk.Label(frm, text="Maximale Farben:").grid(row=4, column=0, sticky="w")
     ttk.Entry(frm, textvariable=farben, width=8).grid(row=4, column=1, sticky="w")
     ttk.Checkbutton(frm, text="Hintergrund mitsticken", variable=hg).grid(row=5, column=0, sticky="w")
     ttk.Checkbutton(frm, text="Zusätzlich EXP + INF für BERNINA", variable=exp).grid(row=6, column=2, sticky="w")
+    ttk.Label(frm, text="Stofffarbe (optional, z. B. schwarz, anthrazit, #303030):").grid(row=2, column=2, sticky="w")
+    ttk.Entry(frm, textvariable=stofffarbe, width=20).grid(row=3, column=2, sticky="w")
     stoff_namen = [f"{st.name} ({st.beispiele})" for st in S.STOFFE.values()]
     stoff_var = tk.StringVar(value="")
     ttk.Label(frm, text="Stoffart (Pflicht):").grid(row=4, column=2, sticky="w")
@@ -129,7 +132,7 @@ def main():
         def arbeit():
             for d, b in auftraege:
                 try:
-                    out, _ = konvertiere(d, None, b, None, f, hintergrund_sticken=hg.get(), log=schreib, stoff=stoff, bernina_exp=exp.get())
+                    out, _ = konvertiere(d, None, b, None, f, hintergrund_sticken=hg.get(), log=schreib, stoff=stoff, bernina_exp=exp.get(), stofffarbe=stofffarbe.get().strip() or None)
                     schreib(f"OK → {out}")
                 except Exception as ex:  # noqa: BLE001
                     schreib(f"FEHLER bei {d}: {ex}")

@@ -42,6 +42,24 @@ def inhalt_rahmen(img, hintergrund_sticken=False):
     return xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
 
 
+STOFFFARBEN = {
+    "schwarz": (25, 25, 25), "anthrazit": (55, 58, 62), "dunkelgrau": (70, 70, 72), "grau": (128, 128, 128),
+    "hellgrau": (190, 190, 190), "weiss": (245, 245, 245), "weiß": (245, 245, 245), "navy": (25, 35, 70),
+    "dunkelblau": (25, 35, 70), "blau": (30, 70, 160), "rot": (180, 30, 35), "grün": (40, 120, 50),
+    "gruen": (40, 120, 50), "beige": (220, 205, 175), "braun": (95, 65, 45),
+}
+
+
+def farbe_aus_text(t):
+    t = t.strip().lower()
+    if t in STOFFFARBEN:
+        return STOFFFARBEN[t]
+    h = t.lstrip("#")
+    if len(h) == 6:
+        return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+    raise ValueError(f"Stofffarbe '{t}' unbekannt. Hex (#202020) oder: {', '.join(STOFFFARBEN)}")
+
+
 def motiv_masse(eingabe, hintergrund_sticken=False, seite=0):
     """Seitenverhältnis der Datei, Motivrahmen (Anteile 0..1) und
     Seitenverhältnis des Motivs ohne Hintergrundrand."""
@@ -93,7 +111,7 @@ def frage_groesse(eingabe, motiv_ratio):
 def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_farben=12,
                 garne=("madeira",), hintergrund_sticken=False, fuellwinkel=None,
                 dichte=None, ohne_unterlage=False, farben_hex=None, seite=0, log=print, stoff=None,
-                bernina_exp=False):
+                bernina_exp=False, stofffarbe=None):
     if stoff is None:
         raise ValueError("Bitte die Stoffart angeben (z. B. baumwolle, jersey, pique, sweat, fleece, twill, softshell, leder).")
     if isinstance(stoff, str):
@@ -173,6 +191,40 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
             f.garne[k] = C.naechstes_garn(f.rgb, pal)
         farben[c] = f
 
+    # Kontrastfarbe: Garn, das sich kaum vom Stoff abhebt (z. B. Schwarz auf
+    # schwarzer Jacke), durch Weiß bzw. Schwarz ersetzen – so wie es Profis machen
+    if stofffarbe:
+        st_rgb = farbe_aus_text(stofffarbe)
+        for c in ids:
+            for k, pal in paletten.items():
+                g, d = farben[c].garne[k]
+                abstand = C.delta_e(g.rgb, st_rgb)
+                if abstand < 20:
+                    hell = sum(st_rgb) / 3 < 128
+                    ziel = (240, 240, 240) if hell else (20, 20, 20)
+                    neu = C.naechstes_garn(ziel, pal)
+                    farben[c].garne[k] = neu
+                    if k == garne[0]:
+                        hinweise.append(f"Kontrast: Garn {g.nummer} {g.name} wäre auf dem Stoff ({stofffarbe}) kaum "
+                                        f"sichtbar und wurde durch {neu[0].nummer} {neu[0].name} ersetzt.")
+                        log(f"Kontrast: {g.nummer} -> {neu[0].nummer}")
+
+    # Regel: jede Garnfarbe nur EINMAL komplett sticken. Bildfarben, die auf
+    # dieselbe Garnnummer fallen, werden zu einer Farbe zusammengelegt.
+    nach_garn = {}
+    for c in list(ids):
+        nr = farben[c].garne[garne[0]][0].nummer
+        if nr in nach_garn:
+            haupt = nach_garn[nr]
+            label[label == c] = haupt
+            anteile[haupt] += anteile[c]
+            farben[haupt].anteil = anteile[haupt]
+            ids.remove(c)
+            del farben[c]
+            log(f"Farbe {rgb_farben[c]} nutzt dasselbe Garn {nr} -> zusammengelegt")
+        else:
+            nach_garn[nr] = c
+
     reihenfolge = D.bestimme_reihenfolge(rgb_farben, anteile, ids)
     log(f"{len(ids)} Stickfarben: " + ", ".join(
         f"{farben[c].hex}->{farben[c].garne[garne[0]][0].nummer}" for c in reihenfolge))
@@ -208,6 +260,9 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
         t.catalog_number = g.nummer
         t.brand = g.hersteller
         threads[c] = t
+    # Kontrolle der Farbregel: jede Farbe genau ein Block, kein Zurückwechseln
+    folge = [b.farbe_index for b in bloecke]
+    assert len(folge) == len(set(folge)), "Farbe kommt mehrfach vor"
     pat, st = baue_muster(bloecke, threads, P)
 
     dst_pfad = os.path.join(ausgabe_dir, name + ".dst")
@@ -228,9 +283,10 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
     log(f"Kontrolle: DST enthält {n_st} Stiche, {pruef.count_color_changes()} Farbwechsel.")
 
     # ---- Vorschau, Vorlage, Farbfolge ----
-    vorschau = rendere(pat, px_pro_mm=8)
+    bg_rgb = farbe_aus_text(stofffarbe) if stofffarbe else (255, 255, 255)
+    vorschau = rendere(pat, px_pro_mm=8, hintergrund=bg_rgb)
     vorschau.save(os.path.join(ausgabe_dir, name + "_vorschau.png"))
-    schritte = [rendere(pat, px_pro_mm=4, bis_block=i) for i in range(len(bloecke))]
+    schritte = [rendere(pat, px_pro_mm=4, bis_block=i, hintergrund=bg_rgb) for i in range(len(bloecke))]
     original = Image.alpha_composite(Image.new("RGBA", img.size, (255, 255, 255, 255)), img).convert("RGB")
 
     bloecke_idx = [b.farbe_index for b in bloecke]
@@ -254,6 +310,8 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
                         "(z. B. Kreuzungen, Überlappungen). Beim Probestick auf Fadenriss achten.")
     else:
         hinweise.append(f"Dichte geprüft: höchstens {max_d:.0f} Einstiche/mm², keine kritischen Stellen.")
+    hinweise.append(f"Farbfolge: jede Garnfarbe wird nur einmal komplett gestickt ({len(bloecke)} Farben, "
+                    f"{st.farbwechsel} Farbwechsel, kein Zurückwechseln).")
     if st.stiche > 60000:
         hinweise.append("Sehr hohe Stichzahl: Motiv verkleinern oder Farben reduzieren prüfen.")
     hinweise.append(f"Stoff: {stoff.name}. Vlies: {stoff.vlies}. Abdeckfolie oben: {stoff.topping}. Nadel: {stoff.nadel}.")
@@ -284,6 +342,8 @@ def main(argv=None):
     ap.add_argument("--fuellwinkel", type=float, help="fester Winkel für Füllstich in Grad")
     ap.add_argument("--dichte", type=float, help="Reihenabstand Füllstich in mm (Standard 0.42)")
     ap.add_argument("--ohne-unterlage", action="store_true")
+    ap.add_argument("--stofffarbe", help="Farbe des Stoffs (z. B. schwarz, anthrazit, weiss oder #303030). "
+                    "Zu ähnliche Garne werden durch eine Kontrastfarbe ersetzt.")
     ap.add_argument("--bernina-exp", action="store_true", help="zusätzlich EXP + INF für BERNINA-Maschinen schreiben")
     ap.add_argument("--seite", type=int, default=1, help="PDF-Seite (ab 1)")
     a = ap.parse_args(argv)
@@ -310,7 +370,8 @@ def main(argv=None):
                 hoehe = None
             konvertiere(e, a.ausgabe if len(a.eingabe) == 1 else None, breite, hoehe, a.farben, garne,
                         a.hintergrund_sticken, a.fuellwinkel, a.dichte, a.ohne_unterlage,
-                        a.feste_farben.split(",") if a.feste_farben else None, a.seite - 1, stoff=stoff, bernina_exp=a.bernina_exp)
+                        a.feste_farben.split(",") if a.feste_farben else None, a.seite - 1, stoff=stoff, bernina_exp=a.bernina_exp,
+                        stofffarbe=a.stofffarbe)
         except Exception as ex:  # noqa: BLE001
             print(f"FEHLER bei {e}: {ex}", file=sys.stderr)
             if len(a.eingabe) == 1:

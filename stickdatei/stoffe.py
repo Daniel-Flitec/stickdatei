@@ -22,6 +22,7 @@ class Stoff:
     vlies: str
     topping: str
     nadel: str
+    min_satin: float = 1.0     # Mindestbreite für schmale Satinsäulen (kleine Schrift, Linien)
 
 
 STOFFE = {s.key: s for s in [
@@ -31,16 +32,20 @@ STOFFE = {s.key: s for s in [
     Stoff("jersey", "Baumwoll-Jersey (Maschenware)", "T-Shirt, Body, dünne Shirts",
           0.45, 0.42, 0.25, 0.30, 3.0, 1.8, True,
           "Schneidvlies (Cutaway) 2,5 oz, ggf. aufbügelbar", "wasserlösliche Folie bei feiner Schrift",
-          "75/11, Kugelspitze"),
+          "75/11, Kugelspitze", 1.1),
     Stoff("pique", "Piqué", "Poloshirt",
           0.42, 0.40, 0.25, 0.30, 3.0, 1.8, True,
-          "Schneidvlies (Cutaway) 2,5 oz", "wasserlösliche Folie empfohlen", "75/11, Kugelspitze"),
+          "Schneidvlies (Cutaway) 2,5 oz", "wasserlösliche Folie empfohlen", "75/11, Kugelspitze", 1.1),
     Stoff("sweat", "Sweat / Hoodie", "Sweatshirt, Kapuzenpulli",
           0.42, 0.40, 0.25, 0.30, 3.0, 1.6, True,
-          "Schneidvlies (Cutaway) 2,5–3 oz", "wasserlösliche Folie empfohlen", "75/11, Kugelspitze"),
+          "Schneidvlies (Cutaway) 2,5–3 oz", "wasserlösliche Folie empfohlen", "75/11, Kugelspitze", 1.1),
+    Stoff("strick", "Strick / Strickfleece", "Strickjacke, Strickfleece-Jacke, Pullover",
+          0.42, 0.40, 0.28, 0.32, 3.0, 1.5, True,
+          "Schneidvlies (Cutaway) 2,5–3 oz", "wasserlösliche Folie unbedingt, sonst sinkt kleine Schrift in die Maschen",
+          "75/11, Kugelspitze", 1.2),
     Stoff("fleece", "Fleece / Frottee (Flor)", "Fleecejacke, Handtuch, Bademantel",
           0.40, 0.38, 0.25, 0.30, 3.0, 1.5, True,
-          "Schneidvlies (Fleece), Reißvlies (Frottee)", "wasserlösliche Folie unbedingt", "75/11 oder 80/12"),
+          "Schneidvlies (Fleece), Reißvlies (Frottee)", "wasserlösliche Folie unbedingt", "75/11 oder 80/12", 1.2),
     Stoff("twill", "Twill / Canvas / Denim", "Caps, Arbeitskleidung, Jeans, Taschen",
           0.40, 0.38, 0.15, 0.20, 3.5, 2.2, True,
           "Reißvlies (Tearaway), fest", "nicht nötig", "80/12, Rundspitze"),
@@ -76,4 +81,5 @@ def wende_an(P, stoff: Stoff):
     P.fuell_stichlaenge = stoff.stichlaenge
     P.unterlage_abstand = stoff.unterlage_abstand
     P.gitter_unterlage = stoff.gitter
+    P.min_satin = stoff.min_satin
     return P
