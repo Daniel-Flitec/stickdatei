@@ -481,6 +481,33 @@ def mittellinien_netz(poly: Polygon, px_pro_mm: float = 20.0, mit_kanten: bool =
     def nb(p):
         return [(p[0] + a, p[1] + b) for a, b in _NB if (p[0] + a, p[1] + b) in pix]
 
+    dt = cv2.distanceTransform(img, cv2.DIST_L2, 5)
+    # kurze Seitenäste (Skelett-Artefakte an Ecken und Enden) entfernen
+    r_med = float(np.median([dt[p] for p in pix])) if pix else 1.0
+    spur = max(2.0, 1.6 * r_med)
+    for _ in range(3):
+        geaendert = False
+        for e in [p for p in pix if len(nb(p)) == 1]:
+            if e not in pix:
+                continue
+            weg_s = [e]; vor, cur = None, e
+            while True:
+                n_ = [q for q in nb(cur) if q != vor]
+                if len(n_) != 1 or len(weg_s) > spur:
+                    break
+                vor, cur = cur, n_[0]
+                if len(nb(cur)) > 2:
+                    break
+                weg_s.append(cur)
+            if len(weg_s) <= spur and len(nb(cur)) > 2:
+                for q in weg_s:
+                    pix.discard(q)
+                geaendert = True
+        if not geaendert:
+            break
+    if len(pix) < 2:
+        return None
+
     grad = {p: len(nb(p)) for p in pix}
     knoten = {p for p, g in grad.items() if g != 2}
     if not knoten:
@@ -540,6 +567,9 @@ def mittellinien_netz(poly: Polygon, px_pro_mm: float = 20.0, mit_kanten: bool =
         def mm(w):
             return [((c - 3) / px_pro_mm + ox, (r - 3) / px_pro_mm + oy) for r, c in w]
 
+        def radien(w):
+            return [float(dt[p]) / px_pro_mm for p in w]
+
         def dfs2(knoten_p):
             for i, rueck in adj.get(knoten_p, []):
                 if i in benutzt:
@@ -547,9 +577,9 @@ def mittellinien_netz(poly: Polygon, px_pro_mm: float = 20.0, mit_kanten: bool =
                 benutzt.add(i)
                 w = kanten[i][::-1] if rueck else kanten[i]
                 frei = (len(adj.get(w[0], [])) == 1, len(adj.get(w[-1], [])) == 1)
-                schritte.append((mm(w), True, frei))
+                schritte.append((mm(w), True, frei, radien(w)))
                 dfs2(w[-1])
-                schritte.append((mm(w[::-1]), False, (False, False)))
+                schritte.append((mm(w[::-1]), False, (False, False), None))
 
         dfs2(start)
         while schritte and not schritte[-1][1]:
@@ -621,24 +651,71 @@ def satin_entlang(linie: LineString, poly: Polygon, dichte: float, zugausgleich:
 
 
 def satin_netz(poly: Polygon, dichte: float, zugausgleich: float, max_breite: float, start_pt=None):
-    """Schmale Satinsäulen entlang aller Äste der Mittellinie (für kleine
-    Schrift mit beliebiger Buchstabenform). Rückwege laufen als Steppstich
-    unter bereits gestickten Säulen."""
+    """Satinsäulen entlang aller Äste der Mittellinie (kleine Schrift,
+    Schreibschrift, feine Linien). Die Säulenbreite kommt aus dem
+    Randabstand auf der Mittellinie – dadurch keine Querstiche durch
+    Nachbarstriche an Kreuzungen. Rückwege laufen als Steppstich unter
+    bereits gestickten Säulen."""
     schritte = mittellinien_netz(poly, 20.0, mit_kanten=True, start_pt=start_pt)
     if not schritte:
         return None
     pts = []
-    for weg, neu, frei in schritte:
-        linie = LineString(weg).simplify(0.08)
-        if neu:
-            z = satin_entlang(linie, poly, dichte, zugausgleich, max_breite, frei)
-            if len(z) >= 2:
-                pts += z
-            else:
-                pts += list(linie.coords)
-        else:
-            pts += geradstich(list(linie.coords), 1.5)[1:]
+    for weg, neu, frei, rad in schritte:
+        if not neu:
+            pts += geradstich(list(LineString(weg).simplify(0.08).coords), 1.5)[1:]
+            continue
+        z = _saeule(weg, rad, dichte, zugausgleich, max_breite / 2, frei)
+        pts += z if len(z) >= 2 else weg
     return pts if len(pts) >= 2 else None
+
+
+def _saeule(weg, rad, dichte, zug, r_max, frei):
+    a = np.array(weg, float)
+    r = np.array(rad, float)
+    if len(a) < 2:
+        return []
+    # glätten (gleitender Mittelwert), Enden fest
+    if len(a) > 6:
+        k = 3
+        b = a.copy(); rb = r.copy()
+        for i in range(1, len(a) - 1):
+            lo, hi = max(0, i - k), min(len(a), i + k + 1)
+            b[i] = a[lo:hi].mean(0); rb[i] = r[lo:hi].mean()
+        a, r = b, rb
+    # Bogenlänge
+    d = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(a, axis=0).T))])
+    L = d[-1]
+    if L < 0.05:
+        return []
+    # freie Enden bis zur Spitze verlängern (Rundung wird mitgestickt)
+    vor = r[0] * 0.8 if frei[0] else 0.0
+    nach = r[-1] * 0.8 if frei[1] else 0.0
+    schritt = dichte / 2
+    n = max(2, int((L + vor + nach) / schritt))
+    out = []
+    for i in range(n + 1):
+        s_ = -vor + (L + vor + nach) * i / n
+        sc = min(max(s_, 0), L)
+        x = np.interp(sc, d, a[:, 0]); y = np.interp(sc, d, a[:, 1])
+        rr = np.interp(sc, d, r)
+        s1, s2 = max(0, sc - 0.3), min(L, sc + 0.3)
+        tx = np.interp(s2, d, a[:, 0]) - np.interp(s1, d, a[:, 0])
+        ty = np.interp(s2, d, a[:, 1]) - np.interp(s1, d, a[:, 1])
+        tl = math.hypot(tx, ty) or 1.0
+        tx, ty = tx / tl, ty / tl
+        if s_ < 0:
+            x, y = x + tx * s_, y + ty * s_
+            rr = rr * math.sqrt(max(0.0, 1 - (s_ / max(vor, 1e-6)) ** 2))
+        elif s_ > L:
+            ue = s_ - L
+            x, y = x + tx * ue, y + ty * ue
+            rr = rr * math.sqrt(max(0.0, 1 - (ue / max(nach, 1e-6)) ** 2))
+        rr = min(rr, r_max) + zug
+        nx, ny = -ty, tx
+        seite = 1 if i % 2 == 0 else -1
+        out.append((x + seite * nx * rr, y + seite * ny * rr))
+    return kurze_stiche(out)
+
 
 
 def strich_breite(poly: Polygon, px_pro_mm: float = 40.0) -> float:

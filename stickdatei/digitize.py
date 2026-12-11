@@ -200,7 +200,7 @@ def erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | None
             # einfach, damit an Kreuzungen nicht zu viele Einstiche entstehen.
             laenge = 1.5 if breite < 1.2 else P.geradstich_laenge
             pts = []
-            for weg, neu, _ in schritte:
+            for weg, neu, _, _r in schritte:
                 lw = LineString(weg)
                 # lange Linien gerade ziehen (Knick an Kreuzungen entfernen),
                 # kurze Schriftbögen fein lassen
