@@ -48,7 +48,8 @@ stickdatei logo.pdf -b 70 --hintergrund-sticken --dichte 0.40 --fuellwinkel 45
   Jede Farbe wird dem nächsten Garn aus **Madeira Polyneon** und **Isacord** zugeordnet (CIEDE2000). Deutliche Abweichungen sind auf dem Produktionsblatt mit (!) markiert.
 - **Hintergrund** (einfarbiger Rand oder Transparenz) wird erkannt und nicht gestickt.
 - **Stichart je Fläche:**
-  - feine Linien und kleine Schrift (Strichbreite unter 0,8 mm) → Steppstich bzw. Dreifachstich auf der Mittellinie
+  - feine Linien und kleine Schrift → schmale Satinsäule mit mindestens 1,0 mm Breite (wie in professionell digitalisierten Dateien)
+  - Kleinstdetails unter 4,5 mm mit Linien unter 0,45 mm (z. B. ®) werden weggelassen und im Produktionsblatt vermerkt
   - Striche bis 7 mm Breite → Satinstich, bei gebogenen Formen entlang der Mittellinie (Schrift, Bögen, Ringe)
   - breitere Flächen → Füllstich (Tatami, Ziegelmuster, 0,42 mm)
 - **Unterlage** (Konturlauf + Gitter bei Flächen, Mittellauf bei Satin), **Zugausgleich** (0,20/0,25 mm),
@@ -56,6 +57,16 @@ stickdatei logo.pdf -b 70 --hintergrund-sticken --dichte 0.40 --fuellwinkel 45
 - **Reihenfolge:** große/helle Flächen zuerst, dunkle Details (Konturen, Schrift) zuletzt; Objekte nach kürzestem Weg.
   Verbindungen laufen, wo möglich, verdeckt unter noch nicht gestickten Flächen, sonst Vernähen + Fadenschnitt.
 - **Kontrolle:** Die DST wird nach dem Schreiben wieder eingelesen und geprüft.
+
+## Übernommen aus BERNINA/Wilcom-Prinzipien und einer Profi-Datei
+
+- Unterlage nach Säulenbreite: bis 3 mm Mittellauf, darüber zusätzlich Konturlauf, ab 4 mm Zickzack; Flächen Konturlauf + Gitter
+- Satin-Dichte automatisch nach Säulenbreite (schmal lockerer, breit dichter)
+- Kurze Stiche an Innenkurven (keine Fadenhäufung)
+- Auto-Split langer Satinstiche mit versetzten Einstichen
+- Fadenschnitt bei Verbindungen über 2 mm
+- Stoffprofile wie die Stoffauswahl in BERNINA
+- Optional `--bernina-exp`: zusätzlich EXP + INF (BERNINA-Maschinenformat mit Garnfarben)
 
 ## Ehrliche Grenzen
 

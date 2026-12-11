@@ -92,7 +92,8 @@ def frage_groesse(eingabe, motiv_ratio):
 
 def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_farben=12,
                 garne=("madeira",), hintergrund_sticken=False, fuellwinkel=None,
-                dichte=None, ohne_unterlage=False, farben_hex=None, seite=0, log=print, stoff=None):
+                dichte=None, ohne_unterlage=False, farben_hex=None, seite=0, log=print, stoff=None,
+                bernina_exp=False):
     if stoff is None:
         raise ValueError("Bitte die Stoffart angeben (z. B. baumwolle, jersey, pique, sweat, fleece, twill, softshell, leder).")
     if isinstance(stoff, str):
@@ -193,6 +194,10 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
     log("Digitalisiere ...")
     bloecke = D.digitalisiere(polys, reihenfolge, P, fuellwinkel)
     bloecke = [b for b in bloecke if b.objekte]
+    if D.weggelassen:
+        hinweise.append(f"{len(D.weggelassen)} Kleinstdetail(s) unter 4,5 mm mit Linien unter 0,45 mm "
+                        "(z. B. ®-Zeichen) wurden weggelassen, weil sie nicht sauber stickbar sind.")
+        D.weggelassen.clear()
 
     threads = {}
     for c in reihenfolge:
@@ -208,6 +213,14 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
     dst_pfad = os.path.join(ausgabe_dir, name + ".dst")
     schreibe_dst(pat, dst_pfad, name.upper())
     log(f"DST geschrieben: {dst_pfad} ({st.stiche} Stiche, {st.farbwechsel} Farbwechsel, {st.fadenschnitte} Schnitte)")
+
+    if bernina_exp:
+        # Zusätzlich EXP + INF: EXP ist das Maschinenformat von BERNINA,
+        # die INF-Datei trägt die Garnfarben (DST kann das nicht)
+        exp_pfad = os.path.join(ausgabe_dir, name + ".exp")
+        pe.write_exp(pat, exp_pfad)
+        pe.write(pat, os.path.join(ausgabe_dir, name + ".inf"))
+        log(f"BERNINA-Export: {exp_pfad} + .inf (Farben)")
 
     # Kontrolle: DST wieder einlesen
     pruef = pe.read_dst(dst_pfad)
@@ -271,6 +284,7 @@ def main(argv=None):
     ap.add_argument("--fuellwinkel", type=float, help="fester Winkel für Füllstich in Grad")
     ap.add_argument("--dichte", type=float, help="Reihenabstand Füllstich in mm (Standard 0.42)")
     ap.add_argument("--ohne-unterlage", action="store_true")
+    ap.add_argument("--bernina-exp", action="store_true", help="zusätzlich EXP + INF für BERNINA-Maschinen schreiben")
     ap.add_argument("--seite", type=int, default=1, help="PDF-Seite (ab 1)")
     a = ap.parse_args(argv)
     garne = tuple(g.strip().lower() for g in a.garn.split(",") if g.strip())
@@ -296,7 +310,7 @@ def main(argv=None):
                 hoehe = None
             konvertiere(e, a.ausgabe if len(a.eingabe) == 1 else None, breite, hoehe, a.farben, garne,
                         a.hintergrund_sticken, a.fuellwinkel, a.dichte, a.ohne_unterlage,
-                        a.feste_farben.split(",") if a.feste_farben else None, a.seite - 1, stoff=stoff)
+                        a.feste_farben.split(",") if a.feste_farben else None, a.seite - 1, stoff=stoff, bernina_exp=a.bernina_exp)
         except Exception as ex:  # noqa: BLE001
             print(f"FEHLER bei {e}: {ex}", file=sys.stderr)
             if len(a.eingabe) == 1:

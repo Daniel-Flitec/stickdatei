@@ -216,9 +216,12 @@ def satin_abschnitt(sec, winkel_grad, zugausgleich, max_satin=7.0, stichlaenge_s
         start = pts[-1][0]
         laenge = abs(ziel - start)
         if laenge > max_satin:
+            # Auto-Split: lange Satinstiche teilen, Teilungspunkte versetzt,
+            # damit keine sichtbare Einstichlinie entsteht
             teile = int(math.ceil(laenge / stichlaenge_split))
+            versatz = ((n * 0.618) % 1.0 - 0.5) * 0.6 / teile
             for t in range(1, teile):
-                pts.append((start + (ziel - start) * t / teile, y))
+                pts.append((start + (ziel - start) * (t / teile + versatz), y))
         pts.append((ziel, y))
     return _rueck(pts, winkel_grad)
 
@@ -458,6 +461,7 @@ def satin_mittellinie(poly: Polygon, dichte: float, zugausgleich: float, max_bre
         out.append(a if len(out) % 2 == 0 else b)
     if len(out) < 4:
         return None
+    out = kurze_stiche(out)
     unterlage = [linie.interpolate(i * 2.0).coords[0] for i in range(int(L / 2.0) + 1)]
     return out, unterlage
 
@@ -606,7 +610,7 @@ def satin_entlang(linie: LineString, poly: Polygon, dichte: float, zugausgleich:
         pa = (pa[0] - nx * zugausgleich, pa[1] - ny * zugausgleich)
         pb = (pb[0] + nx * zugausgleich, pb[1] + ny * zugausgleich)
         out.append(pa if (len(out) + start_seite) % 2 == 0 else pb)
-    return out
+    return kurze_stiche(out)
 
 
 def satin_netz(poly: Polygon, dichte: float, zugausgleich: float, max_breite: float):
@@ -642,3 +646,16 @@ def strich_breite(poly: Polygon, px_pro_mm: float = 40.0) -> float:
     if len(werte) == 0:
         return 2 * float(dt.max()) / px_pro_mm
     return 2 * float(np.median(werte)) / px_pro_mm
+
+
+def kurze_stiche(zickzack, min_abstand=0.25, faktor=0.4):
+    """Kurze Stiche an Innenkurven: liegen zwei Einstiche derselben Seite
+    zu dicht beieinander, wird der zweite Stich verkürzt (Richtung Gegenseite).
+    Verhindert Fadenhäufung und Stoffschäden an engen Rundungen."""
+    pts = list(zickzack)
+    for i in range(2, len(pts)):
+        if math.dist(pts[i], pts[i - 2]) < min_abstand:
+            gegen = pts[i - 1]
+            x, y = pts[i]
+            pts[i] = (x + (gegen[0] - x) * faktor, y + (gegen[1] - y) * faktor)
+    return pts

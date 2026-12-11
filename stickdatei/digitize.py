@@ -27,6 +27,8 @@ class Parameter:
     duenn_unter: float = 0.6         # schmaler als das -> Steppstich
     linie_unter: float = 0.80        # typische Strichbreite darunter -> Steppstich/Dreifachstich (feine Linien, kleine Schrift)
     schmal_satin_bis: float = 1.2    # typische Strichbreite bis hier -> schmale Satinsäulen
+    min_satin: float = 1.0           # feine Linien/kleine Schrift auf diese Satinbreite bringen (0 = Steppstich)
+    kleinstdetails_weglassen: bool = True
     ueberlappung: float = 0.30       # mm, um die frühere Farben unter spätere laufen
     unterlage: bool = True
     unterlage_abstand: float = 2.0
@@ -168,7 +170,25 @@ def strichbreite(poly: Polygon) -> float:
 def erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | None):
     breite = G.max_breite_mm(poly)
     strich = strichbreite(poly)
-    if breite < P.duenn_unter or (strich < P.linie_unter and breite < max(1.6, 2.5 * strich)):
+    linienartig = breite < P.duenn_unter or (strich < P.linie_unter and breite < max(1.6, 2.5 * strich))
+    if linienartig:
+        diag = math.dist(poly.bounds[:2], poly.bounds[2:])
+        # Kleinstdetails (z. B. ®-Zeichen von 2–3 mm) sind nicht sauber
+        # stickbar; professionelle Dateien lassen sie weg
+        if P.kleinstdetails_weglassen and strich < 0.45 and diag < 4.5:
+            return None
+        # Wie in professionell digitalisierten Dateien: feine Linien und kleine
+        # Schrift als schmale Satinsäule mit Mindestbreite (Standard 1,0 mm),
+        # statt als dünner Steppstich
+        if P.min_satin > 0:
+            breiter = poly.buffer(max(0.0, (P.min_satin - strich) / 2), join_style=1)
+            if isinstance(breiter, Polygon) and not breiter.is_empty:
+                pts = G.satin_netz(breiter, max(P.satin_abstand, 0.42), 0.05, max(1.6, P.min_satin + 0.4))
+                if pts:
+                    obj = Objekt(breiter, "satin", 0)
+                    obj.laeufe = [Lauf(pts, "satin")]
+                    return obj
+    if linienartig:
         obj = Objekt(poly, "gerad", 0)
         schritte = G.mittellinien_netz(poly, mit_kanten=True)
         if schritte:
@@ -238,7 +258,14 @@ def erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | None
             if math.dist(start, mitte[-1]) < math.dist(start, mitte[0]):
                 mitte = list(reversed(mitte)); deck = list(reversed(deck))
             if P.unterlage and breite >= 1.4:
+                # Unterlage nach Säulenbreite (Prinzip wie BERNINA/Wilcom):
+                # bis 3 mm Mittellauf, darüber zusätzlich Konturlauf
                 lauf = Lauf(G.geradstich(mitte, 2.0), "unterlage")
+                if breite > 3.0:
+                    for teil in G._polys(poly.buffer(-0.35, join_style=2)):
+                        if teil.length > 2:
+                            ring = G.ring_ab_punkt(list(teil.exterior.coords), lauf.punkte[-1])
+                            lauf.punkte += G.geradstich(ring, 2.5)
                 lauf.punkte += list(reversed(deck))  # zurück über die Unterlage
             else:
                 lauf = Lauf(deck, "satin")
@@ -262,6 +289,12 @@ def erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | None
             ring = G.ring_ab_punkt(list(teil.exterior.coords), pos)
             unterlage_laeufe.append(G.geradstich(ring, 2.5))
             pos = unterlage_laeufe[-1][-1]
+        if art == "satin" and breite >= 4.0:
+            # breite Satinsäulen: zusätzlich Zickzack-Unterlage
+            for teil in G._polys(poly.buffer(-0.5, join_style=2)):
+                r = G.reihen(teil, winkel, 2.0)
+                for sec in G.abschnitte(r):
+                    unterlage_laeufe.append(G.satin_abschnitt(sec, winkel, 0.0, 99, 99))
         if art == "fuell" and breite >= 3.0 and P.gitter_unterlage:
             innen2 = poly.buffer(-0.7, join_style=2)
             for teil in G._polys(innen2):
@@ -327,6 +360,9 @@ def _ordne_laeufe(liste, start, erlaubt, P, art):
     return out
 
 
+weggelassen: list = []
+
+
 def digitalisiere(polys_je_farbe: dict[int, list[Polygon]], reihenfolge: list[int], P: Parameter,
                   fuellwinkel: float | None = None):
     bloecke = []
@@ -342,6 +378,9 @@ def digitalisiere(polys_je_farbe: dict[int, list[Polygon]], reihenfolge: list[in
             poly = polys.pop(i)
             start = nearest_points(poly.exterior, pt)[0].coords[0]
             obj = erzeuge_objekt(poly, P, start, fuellwinkel)
+            if obj is None:
+                weggelassen.append(poly)
+                continue
             if obj.laeufe:
                 block.objekte.append(obj)
                 pos = obj.laeufe[-1].punkte[-1]
