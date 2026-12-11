@@ -60,6 +60,45 @@ def farbe_aus_text(t):
     raise ValueError(f"Stofffarbe '{t}' unbekannt. Hex (#202020) oder: {', '.join(STOFFFARBEN)}")
 
 
+def text_zu_bild(text, schrift_name, textfarbe, ausgabe):
+    """Rendert den Text sehr hoch aufgelöst als PNG und gibt den Pfad zurück."""
+    from .text import finde_schrift, rendere_text
+    schrift = finde_schrift(schrift_name)
+    tf = textfarbe.strip()
+    if tf.startswith("#"):
+        rgb = farbe_aus_text(tf)
+    else:
+        pal = C.lade_palette("madeira")
+        treffer = [g for g in pal if g.nummer == tf]
+        if not treffer:
+            raise ValueError(f"Madeira-Nummer {tf} nicht gefunden")
+        rgb = treffer[0].rgb
+    img = rendere_text(text.replace("\\n", "\n"), schrift, rgb, groesse_px=900)
+    ziel = ausgabe or "."
+    os.makedirs(ziel, exist_ok=True)
+    name = "".join(ch if ch.isalnum() else "_" for ch in text.replace("\\n", " "))[:30].strip("_") or "text"
+    pfad = os.path.join(ziel, f"{name}.png")
+    img.save(pfad)
+    return pfad
+
+
+def text_hinweise(text, schrift_name, breite, hoehe, png):
+    from .text import finde_schrift
+    s = finde_schrift(schrift_name)
+    zeilen = max(1, text.count("\\n") + 1)
+    h = []
+    with Image.open(png) as im:
+        ratio = im.width / im.height
+    ges_h = hoehe if hoehe else (breite / ratio if breite else None)
+    if ges_h:
+        zeilen_h = ges_h / zeilen
+        if zeilen_h * 0.75 < s.min_hoehe_mm:
+            h.append(f"Achtung: Großbuchstaben ca. {zeilen_h * 0.75:.1f} mm hoch, für {s.name} werden mindestens "
+                     f"{s.min_hoehe_mm:.0f} mm empfohlen. Größer sticken oder kräftigere Schrift wählen.")
+    h.append(f"Schrift: {s.name} ({s.stil}).")
+    return h
+
+
 def motiv_masse(eingabe, hintergrund_sticken=False, seite=0):
     """Seitenverhältnis der Datei, Motivrahmen (Anteile 0..1) und
     Seitenverhältnis des Motivs ohne Hintergrundrand."""
@@ -111,7 +150,7 @@ def frage_groesse(eingabe, motiv_ratio):
 def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_farben=12,
                 garne=("madeira",), hintergrund_sticken=False, fuellwinkel=None,
                 dichte=None, ohne_unterlage=False, farben_hex=None, seite=0, log=print, stoff=None,
-                bernina_exp=False, stofffarbe=None):
+                bernina_exp=False, stofffarbe=None, scharf=False, extra_hinweise=None):
     if stoff is None:
         raise ValueError("Bitte die Stoffart angeben (z. B. baumwolle, jersey, pique, sweat, fleece, twill, softshell, leder).")
     if isinstance(stoff, str):
@@ -134,7 +173,7 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
     img = img.crop((max(0, int(fx0 * w_px) - rand), max(0, int(fy0 * h_px) - rand),
                     min(w_px, int(fx1 * w_px) + rand), min(h_px, int(fy1 * h_px) + rand)))
     rgb, alpha = als_array(img)
-    vektor = ist_vektor(eingabe)
+    vektor = ist_vektor(eingabe) or scharf
 
     # ---- Farben ----
     feste = [tuple(int(h.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4)) for h in farben_hex] if farben_hex else None
@@ -144,7 +183,7 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
     label = C.modusfilter(label, n, 1)
     label = D.kleine_inseln_entfernen(label, n, int(0.15 * PX ** 2))
 
-    hinweise = []
+    hinweise = list(extra_hinweise or [])
     bg = None if hintergrund_sticken else C.finde_hintergrund(label)
     if bg is not None:
         hinweise.append(f"Hintergrundfarbe {'#%02X%02X%02X' % rgb_farben[bg]} wird nicht gestickt, dort bleibt der Stoff sichtbar "
@@ -328,7 +367,12 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="stickdatei",
                                  description="Bild (JPG/PNG/PDF/SVG/AI/EPS) in DST-Stickdatei mit Stickvorlage umwandeln.")
-    ap.add_argument("eingabe", nargs="+", help="Bilddatei(en)")
+    ap.add_argument("eingabe", nargs="*", help="Bilddatei(en)")
+    ap.add_argument("--text", help="Text sticken statt Bild (Zeilenumbruch mit \\n)")
+    ap.add_argument("--schrift", default=None, help="Schrift für --text (Name oder Nummer aus dem Schriftmuster)")
+    ap.add_argument("--textfarbe", default="1800", help="Textfarbe: Madeira-Nummer (z. B. 1901) oder #RRGGBB")
+    ap.add_argument("--schriften", nargs="?", const="", default=None,
+                    help="Schriftmuster mit diesem Text erzeugen (PNG + PDF) und beenden")
     ap.add_argument("-b", "--breite", type=float, help="Endbreite des Motivs in mm (Höhe folgt proportional)")
     ap.add_argument("--hoehe", type=float, help="Endhöhe in mm (Breite folgt proportional). "
                     "Mit --breite zusammen: Motiv passt proportional in diesen Rahmen. "
@@ -347,7 +391,19 @@ def main(argv=None):
     ap.add_argument("--bernina-exp", action="store_true", help="zusätzlich EXP + INF für BERNINA-Maschinen schreiben")
     ap.add_argument("--seite", type=int, default=1, help="PDF-Seite (ab 1)")
     a = ap.parse_args(argv)
+    if not a.eingabe and not a.text and a.schriften is None:
+        ap.error("Bitte eine Bilddatei, --text oder --schriften angeben.")
+    if a.text and not a.schrift:
+        ap.error("Bitte mit --schrift eine Schrift wählen (Übersicht: stickdatei --schriften \"Ihr Text\").")
     garne = tuple(g.strip().lower() for g in a.garn.split(",") if g.strip())
+    if a.schriften is not None:
+        from .text import schriftmuster
+        ziel = a.ausgabe or "."
+        os.makedirs(ziel, exist_ok=True)
+        png = schriftmuster(a.schriften or "Beispieltext", os.path.join(ziel, "schriftmuster.png"),
+                            os.path.join(ziel, "schriftmuster.pdf"))
+        print(f"Schriftmuster: {png}")
+        return
     stoff = None
     if a.stoff:
         stoff = S.finde_stoff(a.stoff)
@@ -359,6 +415,10 @@ def main(argv=None):
             except ValueError as ex:
                 print(ex)
         print(f"→ {stoff.name}")
+    if a.text:
+        e = text_zu_bild(a.text, a.schrift, a.textfarbe, a.ausgabe)
+        a.eingabe = [e]
+        a._text_hinweise = text_hinweise(a.text, a.schrift, a.breite, a.hoehe, e)
     for e in a.eingabe:
         try:
             breite, hoehe = a.breite, a.hoehe
@@ -371,7 +431,8 @@ def main(argv=None):
             konvertiere(e, a.ausgabe if len(a.eingabe) == 1 else None, breite, hoehe, a.farben, garne,
                         a.hintergrund_sticken, a.fuellwinkel, a.dichte, a.ohne_unterlage,
                         a.feste_farben.split(",") if a.feste_farben else None, a.seite - 1, stoff=stoff, bernina_exp=a.bernina_exp,
-                        stofffarbe=a.stofffarbe)
+                        stofffarbe=a.stofffarbe, scharf=bool(a.text),
+                        extra_hinweise=getattr(a, "_text_hinweise", None))
         except Exception as ex:  # noqa: BLE001
             print(f"FEHLER bei {e}: {ex}", file=sys.stderr)
             if len(a.eingabe) == 1:

@@ -188,9 +188,10 @@ def modusfilter(label_bild: np.ndarray, n_farben: int, radius_px: int) -> np.nda
 def finde_hintergrund(label_bild: np.ndarray) -> int | None:
     """Label der Hintergrundfarbe (dominiert den Rand), sonst None."""
     rand = np.concatenate([label_bild[0], label_bild[-1], label_bild[:, 0], label_bild[:, -1]])
-    rand = rand[rand >= 0]
-    if len(rand) == 0:
-        return None
+    sichtbar = rand >= 0
+    if sichtbar.mean() < 0.5:
+        return None  # Rand überwiegend transparent: es gibt keinen Farbhintergrund
+    rand = rand[sichtbar]
     werte, anz = np.unique(rand, return_counts=True)
     i = anz.argmax()
     if anz[i] / len(rand) >= 0.6:

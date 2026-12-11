@@ -5,14 +5,14 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from .cli import konvertiere, motiv_masse, zielgroesse
+from .cli import konvertiere, motiv_masse, zielgroesse, text_zu_bild, text_hinweise
 from . import stoffe as S
 
 
 def main():
     root = tk.Tk()
     root.title("Stickdatei – Bild zu DST")
-    root.geometry("820x500")
+    root.geometry("860x700")
     dateien: list[str] = []
 
     frm = ttk.Frame(root, padding=14)
@@ -141,6 +141,68 @@ def main():
         threading.Thread(target=arbeit, daemon=True).start()
 
     ttk.Button(frm, text="Stickdateien erzeugen", command=los).grid(row=6, column=0, sticky="w", pady=6)
+
+    # ---- Text sticken ----
+    from .text import SCHRIFTEN, schriftmuster
+    import os, sys, tempfile
+    text_var = tk.StringVar()
+    schrift_var = tk.StringVar()
+    farbe_var = tk.StringVar(value="1800")
+    tf = ttk.LabelFrame(frm, text="Text sticken", padding=8)
+    tf.grid(row=8, column=0, columnspan=3, sticky="we")
+    ttk.Label(tf, text="Text (neue Zeile mit \\n):").grid(row=0, column=0, sticky="w")
+    ttk.Entry(tf, textvariable=text_var, width=40).grid(row=0, column=1, columnspan=2, sticky="w")
+    schrift_namen = [f"{i + 1}. {sc.name} – {sc.stil}" for i, sc in enumerate(SCHRIFTEN.values())]
+    ttk.Label(tf, text="Schrift:").grid(row=1, column=0, sticky="w")
+    ttk.Combobox(tf, textvariable=schrift_var, values=schrift_namen, state="readonly", width=42).grid(row=1, column=1, sticky="w")
+    ttk.Label(tf, text="Madeira-Nr. oder #RRGGBB:").grid(row=2, column=0, sticky="w")
+    ttk.Entry(tf, textvariable=farbe_var, width=10).grid(row=2, column=1, sticky="w")
+
+    def muster_zeigen():
+        t = text_var.get().strip() or "Beispieltext"
+        pfad = os.path.join(tempfile.gettempdir(), "stickdatei_schriftmuster.png")
+        schriftmuster(t, pfad)
+        if sys.platform.startswith("win"):
+            os.startfile(pfad)  # noqa
+        else:
+            import subprocess
+            subprocess.Popen(["xdg-open" if sys.platform.startswith("linux") else "open", pfad])
+        schreib(f"Schriftmuster: {pfad}")
+
+    def text_los():
+        t = text_var.get().strip()
+        if not t or not schrift_var.get() or not stoff_var.get():
+            messagebox.showinfo("Stickdatei", "Bitte Text, Schrift und Stoffart wählen.")
+            return
+        schrift_key = list(SCHRIFTEN)[schrift_namen.index(schrift_var.get())]
+        ziel = filedialog.askdirectory(title="Ausgabeordner für den Text")
+        if not ziel:
+            return
+        try:
+            png = text_zu_bild(t, schrift_key, farbe_var.get(), ziel)
+            _, _, mr = motiv_masse(png)
+        except Exception as ex:  # noqa: BLE001
+            messagebox.showerror("Stickdatei", str(ex))
+            return
+        bh = groesse_fragen(png, mr)
+        if not bh:
+            return
+        stoff = list(S.STOFFE.values())[stoff_namen.index(stoff_var.get())]
+        hinw = text_hinweise(t, schrift_key, bh[0], None, png)
+
+        def arbeit():
+            try:
+                out, _ = konvertiere(png, ziel, bh[0], None, int(farben.get()), log=schreib, stoff=stoff,
+                                     bernina_exp=exp.get(), stofffarbe=stofffarbe.get().strip() or None,
+                                     scharf=True, extra_hinweise=hinw)
+                schreib(f"OK → {out}")
+            except Exception as ex:  # noqa: BLE001
+                schreib(f"FEHLER: {ex}")
+
+        threading.Thread(target=arbeit, daemon=True).start()
+
+    ttk.Button(tf, text="Schriftmuster zeigen", command=muster_zeigen).grid(row=3, column=0, sticky="w", pady=4)
+    ttk.Button(tf, text="Text sticken", command=text_los).grid(row=3, column=1, sticky="w", pady=4)
     root.mainloop()
 
 

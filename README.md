@@ -16,6 +16,18 @@ Wandelt **JPG, PNG, BMP, TIFF, PDF, SVG, AI** (PDF-kompatibel) und **EPS** (mit 
 2. `installieren.bat` doppelklicken.
 3. `stickdatei.bat` doppelklicken öffnet die Oberfläche. Bilder auf `stickdatei.bat` ziehen wandelt sie direkt um; die Endgröße wird dabei im Konsolenfenster abgefragt.
 
+## Text sticken
+
+```
+stickdatei --schriften "Ihr Text"                       # Schriftmuster mit Ihrem Text (PNG + PDF), 17 Schriften
+stickdatei --text "Ihr Text" --schrift 1 --textfarbe 1901 -b 80 --stoff baumwolle
+stickdatei --text "Zeile 1\nZeile 2" --schrift pacifico --hoehe 30 --stoff jersey
+```
+
+Es gelten dieselben Regeln wie bei Bildern (Größe, Stoff, Stichart je Schriftgröße, Madeira, Farbblöcke, Fadenschnitte).
+Die Schriften sind frei lizenziert (Google Fonts, OFL/Apache) und liegen im Programm. Zu jeder Schrift steht im Muster die
+empfohlene Mindesthöhe; wird sie unterschritten, warnt die Stickvorlage. In der Oberfläche gibt es dafür den Bereich „Text sticken“.
+
 ## Endgröße
 
 Vor jeder Umwandlung wird die **Endgröße der fertigen Stickdatei** abgefragt, es gibt keinen Standardwert.
