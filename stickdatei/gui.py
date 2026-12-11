@@ -5,7 +5,7 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from .cli import konvertiere
+from .cli import konvertiere, motiv_masse, zielgroesse
 
 
 def main():
@@ -29,11 +29,9 @@ def main():
 
     ttk.Button(frm, text="Dateien wählen …", command=waehlen).grid(row=2, column=0, sticky="w")
 
-    breite = tk.StringVar(value="100")
     farben = tk.StringVar(value="12")
     hg = tk.BooleanVar(value=False)
-    ttk.Label(frm, text="Breite des Motivs in mm:").grid(row=3, column=0, sticky="w", pady=(12, 0))
-    ttk.Entry(frm, textvariable=breite, width=8).grid(row=3, column=1, sticky="w", pady=(12, 0))
+    ttk.Label(frm, text="Die Endgröße wird für jedes Bild einzeln abgefragt.").grid(row=3, column=0, columnspan=2, sticky="w", pady=(12, 0))
     ttk.Label(frm, text="Maximale Farben:").grid(row=4, column=0, sticky="w")
     ttk.Entry(frm, textvariable=farben, width=8).grid(row=4, column=1, sticky="w")
     ttk.Checkbutton(frm, text="Hintergrund mitsticken", variable=hg).grid(row=5, column=0, sticky="w")
@@ -46,19 +44,79 @@ def main():
     def schreib(t):
         root.after(0, lambda: (log.insert("end", t + "\n"), log.see("end")))
 
+    def groesse_fragen(datei, motiv_ratio):
+        """Dialog: Breite oder Höhe in mm, andere Seite wird live angezeigt."""
+        dlg = tk.Toplevel(root)
+        dlg.title("Endgröße der Stickdatei")
+        dlg.transient(root)
+        dlg.grab_set()
+        f = ttk.Frame(dlg, padding=14)
+        f.pack(fill="both", expand=True)
+        import os
+        ttk.Label(f, text=os.path.basename(datei), font=("Arial", 11, "bold")).grid(row=0, column=0, columnspan=3, sticky="w")
+        ttk.Label(f, text="In welcher Größe soll die fertige Stickdatei sein?").grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 8))
+        seite = tk.StringVar(value="breite")
+        wert = tk.StringVar()
+        info = tk.StringVar(value="Proportionen bleiben erhalten.")
+        ttk.Radiobutton(f, text="Breite", variable=seite, value="breite").grid(row=2, column=0, sticky="w")
+        ttk.Radiobutton(f, text="Höhe", variable=seite, value="hoehe").grid(row=2, column=1, sticky="w")
+        e = ttk.Entry(f, textvariable=wert, width=10)
+        e.grid(row=3, column=0, sticky="w", pady=6)
+        ttk.Label(f, text="mm").grid(row=3, column=1, sticky="w")
+        ttk.Label(f, textvariable=info).grid(row=4, column=0, columnspan=3, sticky="w")
+        ergebnis = {}
+
+        def aktualisieren(*_):
+            try:
+                v = float(wert.get().replace(",", "."))
+                b, h = zielgroesse(motiv_ratio, v if seite.get() == "breite" else None,
+                                   v if seite.get() == "hoehe" else None)
+                info.set(f"Fertige Stickdatei: {b:.1f} × {h:.1f} mm (B × H)")
+                return b, h
+            except (ValueError, ZeroDivisionError):
+                info.set("Bitte eine Zahl in mm eingeben.")
+                return None
+
+        wert.trace_add("write", aktualisieren)
+        seite.trace_add("write", aktualisieren)
+
+        def ok(*_):
+            r = aktualisieren()
+            if r and r[0] > 0 and r[1] > 0:
+                ergebnis["bh"] = r
+                dlg.destroy()
+
+        ttk.Button(f, text="Übernehmen", command=ok).grid(row=5, column=0, pady=(10, 0), sticky="w")
+        ttk.Button(f, text="Bild überspringen", command=dlg.destroy).grid(row=5, column=1, pady=(10, 0), sticky="w")
+        e.bind("<Return>", ok)
+        e.focus_set()
+        root.wait_window(dlg)
+        return ergebnis.get("bh")
+
     def los():
         if not dateien:
             messagebox.showinfo("Stickdatei", "Bitte zuerst Bilder wählen.")
             return
         try:
-            b = float(breite.get().replace(",", "."))
             f = int(farben.get())
         except ValueError:
-            messagebox.showerror("Stickdatei", "Breite und Farben bitte als Zahl eingeben.")
+            messagebox.showerror("Stickdatei", "Farben bitte als Zahl eingeben.")
             return
+        auftraege = []
+        for d in list(dateien):
+            try:
+                _, _, mr = motiv_masse(d, hg.get())
+            except Exception as ex:  # noqa: BLE001
+                schreib(f"FEHLER bei {d}: {ex}")
+                continue
+            bh = groesse_fragen(d, mr)
+            if bh is None:
+                schreib(f"Übersprungen: {d}")
+                continue
+            auftraege.append((d, bh[0]))
 
         def arbeit():
-            for d in list(dateien):
+            for d, b in auftraege:
                 try:
                     out, _ = konvertiere(d, None, b, None, f, hintergrund_sticken=hg.get(), log=schreib)
                     schreib(f"OK → {out}")

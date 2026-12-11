@@ -14,16 +14,27 @@ Wandelt **JPG, PNG, BMP, TIFF, PDF, SVG, AI** (PDF-kompatibel) und **EPS** (mit 
 
 1. Python 3.11 oder neuer von python.org installieren (Haken bei „Add Python to PATH“ setzen).
 2. `installieren.bat` doppelklicken.
-3. `stickdatei.bat` doppelklicken öffnet die Oberfläche. Bilder auf `stickdatei.bat` ziehen wandelt sie direkt um.
+3. `stickdatei.bat` doppelklicken öffnet die Oberfläche. Bilder auf `stickdatei.bat` ziehen wandelt sie direkt um; die Endgröße wird dabei im Konsolenfenster abgefragt.
+
+## Endgröße
+
+Vor jeder Umwandlung wird die **Endgröße der fertigen Stickdatei** abgefragt, es gibt keinen Standardwert.
+Das Motiv wird immer **proportional** skaliert: Sie geben Breite oder Höhe in mm an, die andere Seite ergibt sich.
+Die Größe gilt für das Motiv selbst, ein einfarbiger oder transparenter Rand im Bild zählt nicht mit.
+
+- Oberfläche: Für jedes Bild öffnet sich ein Fenster (Breite oder Höhe wählen, die andere Seite wird sofort angezeigt).
+- Kommandozeile ohne Größenangabe: Das Programm fragt für jede Datei nach (`90` = 90 mm breit, `h60` = 60 mm hoch).
+- Breite und Höhe zusammen: Das Motiv wird proportional so groß, dass es in diesen Rahmen passt.
 
 ## Kommandozeile
 
 ```
-stickdatei logo.svg -b 90                 # Motiv 90 mm breit
+stickdatei logo.svg                       # fragt nach der Endgröße
+stickdatei logo.svg -b 90                 # Motiv 90 mm breit, Höhe proportional
 stickdatei logo.png --hoehe 50 -f 6       # 50 mm hoch, höchstens 6 Farben
-stickdatei *.png -b 80                    # viele Dateien auf einmal
-stickdatei foto.jpg --feste-farben "#C8102E,#FFFFFF,#111111"
-stickdatei logo.pdf --hintergrund-sticken --dichte 0.40 --fuellwinkel 45
+stickdatei logo.png -b 100 --hoehe 80     # passt proportional in 100 × 80 mm
+stickdatei foto.jpg -b 80 --feste-farben "#C8102E,#FFFFFF,#111111"
+stickdatei logo.pdf -b 70 --hintergrund-sticken --dichte 0.40 --fuellwinkel 45
 ```
 
 ## Was das Programm automatisch macht

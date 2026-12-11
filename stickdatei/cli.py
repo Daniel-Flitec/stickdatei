@@ -40,6 +40,54 @@ def inhalt_rahmen(img, hintergrund_sticken=False):
     return xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
 
 
+def motiv_masse(eingabe, hintergrund_sticken=False, seite=0):
+    """Seitenverhältnis der Datei, Motivrahmen (Anteile 0..1) und
+    Seitenverhältnis des Motivs ohne Hintergrundrand."""
+    ratio = seitenverhaeltnis(eingabe)
+    vw = 800
+    vh = max(1, int(round(vw / ratio)))
+    probe = lade_bild(eingabe, vw, vh, seite)
+    x0, y0, x1, y1 = inhalt_rahmen(probe, hintergrund_sticken)
+    rahmen = (x0 / vw, y0 / vh, x1 / vw, y1 / vh)
+    motiv_ratio = ((rahmen[2] - rahmen[0]) * ratio) / (rahmen[3] - rahmen[1])
+    return ratio, rahmen, motiv_ratio
+
+
+def zielgroesse(motiv_ratio, breite_mm=None, hoehe_mm=None):
+    """Endgröße immer proportional. Nur Breite oder nur Höhe: die andere Seite
+    folgt. Beides angegeben: Motiv passt proportional in diesen Rahmen."""
+    if not breite_mm and not hoehe_mm:
+        raise ValueError("Bitte die Endgröße der Stickdatei angeben (Breite oder Höhe in mm).")
+    if breite_mm and hoehe_mm:
+        if breite_mm / hoehe_mm > motiv_ratio:
+            breite_mm = None
+        else:
+            hoehe_mm = None
+    if breite_mm:
+        return float(breite_mm), breite_mm / motiv_ratio
+    return hoehe_mm * motiv_ratio, float(hoehe_mm)
+
+
+def frage_groesse(eingabe, motiv_ratio):
+    """Fragt in der Konsole nach der Endgröße."""
+    print(f"\n{os.path.basename(eingabe)}: Seitenverhältnis Breite:Höhe = {motiv_ratio:.3f} : 1")
+    while True:
+        a = input("Endgröße der Stickdatei? Breite in mm (z. B. 90) oder Höhe mit h (z. B. h60): ").strip().lower()
+        a = a.replace(",", ".").replace("mm", "").strip()
+        try:
+            if a.startswith("h"):
+                b, h = zielgroesse(motiv_ratio, None, float(a[1:]))
+            else:
+                b, h = zielgroesse(motiv_ratio, float(a.lstrip("b")), None)
+        except ValueError:
+            print("Bitte eine Zahl eingeben.")
+            continue
+        if b <= 0 or h <= 0:
+            continue
+        print(f"→ Motiv wird {b:.1f} × {h:.1f} mm.")
+        return b, h
+
+
 def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_farben=12,
                 garne=("madeira", "isacord"), hintergrund_sticken=False, fuellwinkel=None,
                 dichte=None, ohne_unterlage=False, farben_hex=None, seite=0, log=print):
@@ -48,20 +96,8 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
     os.makedirs(ausgabe_dir, exist_ok=True)
 
     # ---- Größe ----
-    ratio = seitenverhaeltnis(eingabe)
-    # Motiv (ohne Hintergrundrand) finden, damit die Größe für das Motiv gilt
-    vw = 800
-    vh = max(1, int(round(vw / ratio)))
-    probe = lade_bild(eingabe, vw, vh, seite)
-    x0, y0, x1, y1 = inhalt_rahmen(probe, hintergrund_sticken)
-    fx0, fy0, fx1, fy1 = x0 / vw, y0 / vh, x1 / vw, y1 / vh
-    motiv_ratio = ((fx1 - fx0) * ratio) / (fy1 - fy0)
-    if breite_mm is None and hoehe_mm is None:
-        breite_mm = 100.0
-    if breite_mm is None:
-        breite_mm = hoehe_mm * motiv_ratio
-    if hoehe_mm is None:
-        hoehe_mm = breite_mm / motiv_ratio
+    ratio, (fx0, fy0, fx1, fy1), motiv_ratio = motiv_masse(eingabe, hintergrund_sticken, seite)
+    breite_mm, hoehe_mm = zielgroesse(motiv_ratio, breite_mm, hoehe_mm)
     ges_w = breite_mm / (fx1 - fx0)
     ges_h = hoehe_mm / (fy1 - fy0)
     w_px, h_px = int(round(ges_w * PX_PRO_MM)), int(round(ges_h * PX_PRO_MM))
@@ -177,8 +213,10 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="stickdatei",
                                  description="Bild (JPG/PNG/PDF/SVG/AI/EPS) in DST-Stickdatei mit Stickvorlage umwandeln.")
     ap.add_argument("eingabe", nargs="+", help="Bilddatei(en)")
-    ap.add_argument("-b", "--breite", type=float, help="Breite in mm (Standard 100)")
-    ap.add_argument("--hoehe", type=float, help="Höhe in mm")
+    ap.add_argument("-b", "--breite", type=float, help="Endbreite des Motivs in mm (Höhe folgt proportional)")
+    ap.add_argument("--hoehe", type=float, help="Endhöhe in mm (Breite folgt proportional). "
+                    "Mit --breite zusammen: Motiv passt proportional in diesen Rahmen. "
+                    "Ohne Angabe fragt das Programm für jede Datei nach.")
     ap.add_argument("-f", "--farben", type=int, default=12, help="maximale Anzahl Farben (Standard 12)")
     ap.add_argument("--feste-farben", help="Farben vorgeben, z. B. '#FF0000,#000000'")
     ap.add_argument("-o", "--ausgabe", help="Ausgabeordner")
@@ -192,13 +230,20 @@ def main(argv=None):
     garne = tuple(g.strip().lower() for g in a.garn.split(",") if g.strip())
     for e in a.eingabe:
         try:
-            konvertiere(e, a.ausgabe if len(a.eingabe) == 1 else None, a.breite, a.hoehe, a.farben, garne,
+            breite, hoehe = a.breite, a.hoehe
+            if not breite and not hoehe:
+                if not sys.stdin or not sys.stdin.isatty():
+                    raise ValueError("Endgröße fehlt: bitte --breite oder --hoehe angeben.")
+                _, _, mr = motiv_masse(e, a.hintergrund_sticken, a.seite - 1)
+                breite, hoehe = frage_groesse(e, mr)
+                hoehe = None
+            konvertiere(e, a.ausgabe if len(a.eingabe) == 1 else None, breite, hoehe, a.farben, garne,
                         a.hintergrund_sticken, a.fuellwinkel, a.dichte, a.ohne_unterlage,
                         a.feste_farben.split(",") if a.feste_farben else None, a.seite - 1)
         except Exception as ex:  # noqa: BLE001
             print(f"FEHLER bei {e}: {ex}", file=sys.stderr)
             if len(a.eingabe) == 1:
-                raise
+                sys.exit(1)
 
 
 if __name__ == "__main__":
