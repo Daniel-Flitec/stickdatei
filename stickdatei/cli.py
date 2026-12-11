@@ -285,6 +285,20 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
     log("Digitalisiere ...")
     bloecke = D.digitalisiere(polys, reihenfolge, P, fuellwinkel)
     bloecke = [b for b in bloecke if b.objekte]
+    # ---- Formprüfung: jedes Objekt (Buchstabe, Fläche) gegen die Vektorvorlage ----
+    n_ok = sum(1 for e in D.pruef_log if e[0] == "ok")
+    ersetzt = [e for e in D.pruef_log if e[0] == "ersetzt"]
+    warn = [e for e in D.pruef_log if e[0] == "warnung"]
+    geflickt = [e for e in D.pruef_log if e[0] in ("geflickt", "netz")]
+    log(f"Formprüfung: {n_ok} ok, {len(geflickt)} nachgebessert (Flicken/Satin-Netz), "
+        f"{len(ersetzt)} mit sicherer Stichart neu erzeugt, {len(warn)} Warnungen")
+    hinweise.append(f"Formprüfung gegen die Vektorvorlage: {len(D.pruef_log)} Objekte geprüft, "
+                    f"{len(geflickt)} an Spitzen/Haken nachgebessert (Satin-Flicken bzw. Satin entlang aller Äste), "
+                    f"{len(ersetzt)} automatisch mit Füllstich neu erzeugt, {len(warn)} Warnungen.")
+    for e in warn:
+        hinweise.append(f"Warnung Form bei x={e[1][0]:.0f}–{e[1][2]:.0f} mm, y={e[1][1]:.0f}–{e[1][3]:.0f} mm: "
+                        f"{e[3][0] * 100:.1f} % nicht gedeckt, größte Lücke {e[3][1]:.2f} mm². Bitte prüfen.")
+    D.pruef_log.clear()
     if D.weggelassen:
         hinweise.append(f"{len(D.weggelassen)} Kleinstdetail(s) unter 4,5 mm mit Linien unter 0,45 mm "
                         "(z. B. ®-Zeichen) wurden weggelassen, weil sie nicht sauber stickbar sind.")

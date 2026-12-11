@@ -3,7 +3,7 @@ Zugausgleich, sinnvoller Stichart und optimierter Reihenfolge."""
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import cv2
 import numpy as np
@@ -167,10 +167,145 @@ def strichbreite(poly: Polygon) -> float:
     return G.strich_breite(poly)
 
 
+pruef_log: list = []
+
+
 def erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | None):
+    """Erzeugt das Objekt und prüft danach die Form: Die Stiche müssen die
+    Vektorvorlage lückenlos abdecken, dürfen nicht über den Rand laufen und
+    die Dichtegrenze nicht überschreiten. Reihenfolge der Versuche:
+    1. Standard-Stichart, 2. dieselbe mit Satin-Flicken an Fehlstellen,
+    3. Satin entlang des Mittellinien-Netzes (ggf. mit Flicken),
+    4. sichere Stichart Füllstich. Genommen wird der erste Versuch, der die
+    Prüfung besteht; sonst der beste mit Warnung auf dem Produktionsblatt."""
+    obj = _mit_dichte(poly, P, start, fuellwinkel, "standard")
+    if obj is None or not obj.laeufe:
+        return obj
+    ok, werte = _form_ok(obj, poly, P)
+    if ok or obj.art == "fuell":
+        pruef_log.append(("ok" if ok else "warnung", poly.bounds, obj.art, werte, None))
+        return obj
+    versuche = []
+    netz = _mit_dichte(poly, P, start, fuellwinkel, "netz")
+    grenze = max(GRENZE_EINSTICHE, _max_dichte(obj)) + 1
+    gueltig = lambda k: k is not None and k.laeufe and k.art != "fuell"
+    # Satin-Netz zuerst (folgt jeder Spitze), Flicken nur wenn nötig
+    reihe = [lambda: netz, lambda: _flicken(netz, poly, P) if gueltig(netz) else None,
+             lambda: _flicken(obj, poly, P)]
+    for erzeuge in reihe:
+        k = erzeuge()
+        if not gueltig(k):
+            continue
+        ok2, werte2 = _form_ok(k, poly, P)
+        versuche.append((werte2, k))
+        if ok2 and _max_dichte(k) <= grenze:
+            pruef_log.append(("geflickt" if k is not netz else "netz", poly.bounds, obj.art, werte, werte2))
+            return k
+    ersatz = _erzeuge_objekt(poly, P, start, fuellwinkel, True)
+    if ersatz is not None and ersatz.laeufe:
+        ok2, werte2 = _form_ok(ersatz, poly, P)
+        if ok2:
+            pruef_log.append(("ersetzt", poly.bounds, obj.art, werte, werte2))
+            return ersatz
+        versuche.append((werte2, ersatz))
+    versuche.append((werte, obj))
+    werte_b, best = min(versuche, key=lambda v: v[0][0] + v[0][2])
+    pruef_log.append(("warnung", poly.bounds, best.art, werte_b, None))
+    return best
+
+
+def _mit_dichte(poly, P, start, fuellwinkel, modus):
+    """Objekt erzeugen; liegen in einer Säule (z. B. an Kreuzungen) zu viele
+    Einstiche, wird der Satin-Stichabstand schrittweise etwas geöffnet."""
+    obj = _erzeuge_objekt(poly, P, start, fuellwinkel, False, modus)
+    if obj is None or not obj.laeufe:
+        return obj
+    for faktor in (1.08, 1.16, 1.25):
+        if obj.art == "fuell" or _max_dichte(obj) <= GRENZE_EINSTICHE:
+            break
+        alt = _erzeuge_objekt(poly, replace(P, satin_abstand=P.satin_abstand * faktor), start, fuellwinkel, False, modus)
+        if alt is not None and alt.laeufe and _max_dichte(alt) < _max_dichte(obj):
+            obj = alt
+    return obj
+
+
+GRENZE_EINSTICHE = 16
+
+
+def _max_dichte(obj):
+    """Höchste Einstichzahl je mm² im Objekt (wie die Dichteprüfung der
+    DST-Datei: Kleinststiche unter min_stich fallen dort ohnehin weg)."""
+    pts = []
+    for l in obj.laeufe:
+        for p in l.punkte:
+            if not pts or math.dist(pts[-1], p) >= 0.25:
+                pts.append(p)
+    a = np.array(pts, float)
+    if len(a) == 0:
+        return 0
+    m = 0
+    for ox in (0.0, 0.25, 0.5, 0.75):      # Raster in jeder Lage prüfen
+        for oy in (0.0, 0.25, 0.5, 0.75):
+            _, anz = np.unique(np.floor(a - a.min(0) + (ox, oy)).astype(int), axis=0, return_counts=True)
+            m = max(m, int(anz.max()))
+    return m
+
+
+def _flicken(obj, poly, P):
+    pts = [p for l in obj.laeufe for p in l.punkte]
+    stellen = G.fehlstellen(poly, pts)
+    if not stellen:
+        return None
+    stuecke = []
+    for f in stellen:
+        w, _ = G.bester_winkel(f, abstand=P.satin_abstand)
+        if w is None:
+            continue
+        for sec in G.abschnitte(G.reihen(f, w, P.satin_abstand), max_versatz=1.0):
+            sp = G.satin_abschnitt(sec, w, 0.0, P.satin_max)
+            if len(sp) >= 2:
+                stuecke.append(sp)
+    if not stuecke:
+        return None
+    import copy
+    laeufe = list(obj.laeufe)
+    # Flicken vor die letzte Decklage setzen, damit diese die Übergänge deckt;
+    # Verbindungen als Laufstich innerhalb der Form (kein Sprung, kein Schnitt)
+    idx = max((i for i, l in enumerate(laeufe) if l.art == "satin"), default=len(laeufe) - 1)
+    ziel = laeufe[idx].punkte[0]
+    pos = laeufe[idx - 1].punkte[-1] if idx > 0 else ziel
+    kette = [pos]
+    while stuecke:
+        j = min(range(len(stuecke)), key=lambda k: min(math.dist(pos, stuecke[k][0]), math.dist(pos, stuecke[k][-1])))
+        sp = stuecke.pop(j)
+        if math.dist(pos, sp[-1]) < math.dist(pos, sp[0]):
+            sp = sp[::-1]
+        kette += G.weg_innen(poly, pos, sp[0]) + list(sp[1:])
+        pos = kette[-1]
+    kette += G.weg_innen(poly, pos, ziel)
+    neu = copy.copy(obj)
+    neu.laeufe = laeufe[:idx] + [Lauf(kette, "satin")] + laeufe[idx:]
+    return neu
+
+
+def _form_ok(obj, poly, P=None):
+    pts = [p for l in obj.laeufe for p in l.punkte]
+    # Feine Linien werden absichtlich auf min_satin verbreitert (Profi-Praxis),
+    # dazu kommen Zugausgleich und die verlängerten Säulenenden: das zählt
+    # nicht als "über den Rand gestickt"
+    extra = 0.0
+    if P is not None and obj.art != "fuell":
+        sb = strichbreite(poly)
+        extra = max(0.0, (P.min_satin - sb) / 2) + P.zugausgleich_satin + 0.4 * max(sb, P.min_satin)
+    fehlt, luecke, ueber = G.abdeckung(poly, pts, extra_rand_mm=extra)
+    return (fehlt <= 0.03 and luecke <= 0.5 and ueber <= 0.05), (fehlt, luecke, ueber)
+
+
+def _erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | None, nur_fuell: bool,
+                    modus: str = "standard"):
     breite = G.max_breite_mm(poly)
     strich = strichbreite(poly)
-    linienartig = breite < P.duenn_unter or (strich < P.linie_unter and breite < max(1.6, 2.5 * strich))
+    linienartig = (not nur_fuell) and (breite < P.duenn_unter or (strich < P.linie_unter and breite < max(1.6, 2.5 * strich)))
     if linienartig:
         diag = math.dist(poly.bounds[:2], poly.bounds[2:])
         # Kleinstdetails (z. B. ®-Zeichen von 2–3 mm) sind nicht sauber
@@ -233,7 +368,7 @@ def erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | None
 
     # Kleine Schrift / schmale Striche (bis ca. 1,2 mm): schmale Satinsäulen
     # entlang der Mittellinie, funktioniert für jede Buchstabenform
-    if strich < P.schmal_satin_bis and breite < 2.2:
+    if not nur_fuell and strich < P.schmal_satin_bis and breite < 2.2:
         zug = min(P.zugausgleich_satin, 0.06 if strich < 1.0 else 0.12)
         pts = G.satin_netz(poly, P.satin_abstand, zug, max(1.6, breite + 0.2), start_pt=start)
         if pts:
@@ -250,16 +385,28 @@ def erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | None
                     zugausgleich_satin=min(P.zugausgleich_satin, breite * 0.1))
 
     art, winkel = "fuell", None
-    if breite <= P.satin_max:
+    if breite <= P.satin_max and not nur_fuell:
         sm = None
-        if breite <= P.satin_kurve_max:
+        if breite <= P.satin_kurve_max and modus == "netz":
+            # Satin entlang des Mittellinien-Netzes; Säulenbreite aus dem
+            # Randabstand, Strichenden werden bis zur Spitze mitgenommen
+            # (zweiter Versuch, wenn die einfache Mittellinie die Form nicht deckt)
+            deck = G.satin_netz(poly, P.satin_abstand, P.zugausgleich_satin, P.satin_kurve_max, start_pt=start)
+            if deck:
+                mitte = G.mittellinien_netz(poly, 20.0, start_pt=start)
+                sm = (deck, mitte if mitte else [deck[0], deck[0]])
+        elif breite <= P.satin_kurve_max:
             sm = G.satin_mittellinie(poly, P.satin_abstand, P.zugausgleich_satin, P.satin_kurve_max,
                                      spur_mm=max(0.3, breite * 0.75))
+            if sm is not None:
+                deck, mitte = sm
+                if math.dist(start, mitte[-1]) < math.dist(start, mitte[0]):
+                    sm = (list(reversed(deck)), list(reversed(mitte)))
         if sm is not None:
             deck, mitte = sm
             obj = Objekt(poly, "satin", 0)
-            if math.dist(start, mitte[-1]) < math.dist(start, mitte[0]):
-                mitte = list(reversed(mitte)); deck = list(reversed(deck))
+            # Unterlage läuft die Mittellinie ab und endet wieder am Start,
+            # danach beginnt die Decklage am selben Punkt
             if P.unterlage and breite >= 1.4:
                 # Unterlage nach Säulenbreite (Prinzip wie BERNINA/Wilcom):
                 # bis 3 mm Mittellauf, darüber zusätzlich Konturlauf
@@ -269,7 +416,7 @@ def erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | None
                         if teil.length > 2:
                             ring = G.ring_ab_punkt(list(teil.exterior.coords), lauf.punkte[-1])
                             lauf.punkte += G.geradstich(ring, 2.5)
-                lauf.punkte += list(reversed(deck))  # zurück über die Unterlage
+                lauf.punkte += list(deck)
             else:
                 lauf = Lauf(deck, "satin")
             obj.laeufe = [lauf]

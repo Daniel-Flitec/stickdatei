@@ -743,3 +743,91 @@ def kurze_stiche(zickzack, min_abstand=0.25, faktor=0.4):
             x, y = pts[i]
             pts[i] = (x + (gegen[0] - x) * faktor, y + (gegen[1] - y) * faktor)
     return pts
+
+
+def abdeckung(poly: Polygon, punkte, px_pro_mm: float = 20.0, faden_mm: float = 0.4,
+              rand_mm: float = 0.2, extra_rand_mm: float = 0.0):
+    """Wie gut decken die Stiche die Vorlage ab? Rückgabe: (fehlend_anteil,
+    größte_lücke_mm2, über_rand_anteil). Fehlend = Vorlagenfläche (ohne
+    schmalen Randsaum), die von keinem Stich getroffen wird."""
+    rahmen = int(math.ceil((extra_rand_mm + 2 * rand_mm) * px_pro_mm)) + 2
+    img, (ox, oy) = _maske(poly, px_pro_mm)
+    img = cv2.copyMakeBorder(img, rahmen, rahmen, rahmen, rahmen, cv2.BORDER_CONSTANT, value=0)
+    ox -= rahmen / px_pro_mm; oy -= rahmen / px_pro_mm
+    h, w = img.shape
+    st = np.zeros_like(img)
+    if len(punkte) >= 2:
+        a = np.array(punkte, float)
+        a = ((a - [ox, oy]) * px_pro_mm + 3).round().astype(np.int32)
+        cv2.polylines(st, [a.reshape(-1, 1, 2)], False, 1, max(1, int(round(faden_mm * px_pro_mm))))
+    r = max(1, int(round(rand_mm * px_pro_mm)))
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+    kern = cv2.erode(img, k)
+    if kern.sum() == 0:
+        kern = img
+    fehlt = (kern > 0) & (st == 0)
+    anz, lab, stats, _ = cv2.connectedComponentsWithStats(fehlt.astype(np.uint8), connectivity=8)
+    groesste = (stats[1:, cv2.CC_STAT_AREA].max() / px_pro_mm ** 2) if anz > 1 else 0.0
+    ra = 2 * r + int(round(extra_rand_mm * px_pro_mm))
+    aussen = cv2.dilate(img, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * ra + 1, 2 * ra + 1)))
+    ueber = ((st > 0) & (aussen == 0)).sum() / max(1, (st > 0).sum())
+    return float(fehlt.sum() / max(1, (kern > 0).sum())), float(groesste), float(ueber)
+
+
+def fehlstellen(poly: Polygon, punkte, px_pro_mm: float = 20.0, faden_mm: float = 0.4,
+                rand_mm: float = 0.2, min_mm2: float = 0.03, saum_mm: float = 0.35):
+    """Flächen der Vorlage, die von keinem Stich getroffen werden (z. B.
+    abgeschnittene Spitzen und Haken), als Polygone in mm – bereits mit der
+    Vorlage geschnitten und um einen Saum erweitert, damit ein Flicken
+    sauber an die vorhandenen Stiche anschließt."""
+    img, (ox, oy) = _maske(poly, px_pro_mm)
+    st = np.zeros_like(img)
+    if len(punkte) >= 2:
+        a = np.array(punkte, float)
+        a = ((a - [ox, oy]) * px_pro_mm + 3).round().astype(np.int32)
+        cv2.polylines(st, [a.reshape(-1, 1, 2)], False, 1, max(1, int(round(faden_mm * px_pro_mm))))
+    r = max(1, int(round(rand_mm * px_pro_mm)))
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+    kern = cv2.erode(img, k)
+    fehlt = ((kern > 0) & (st == 0)).astype(np.uint8)
+    cs, _ = cv2.findContours(fehlt, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    out = []
+    for c in cs:
+        if cv2.contourArea(c) / px_pro_mm ** 2 < min_mm2 and len(c) < 6:
+            continue
+        pts = (c.reshape(-1, 2).astype(float) - 3) / px_pro_mm + [ox, oy]
+        if len(pts) >= 3:
+            g = Polygon(pts).buffer(0)
+        else:
+            from shapely.geometry import MultiPoint
+            g = MultiPoint([tuple(p) for p in pts]).convex_hull
+        g = g.buffer(saum_mm).intersection(poly)
+        if g.area / 1.0 < min_mm2:
+            continue
+        for t in getattr(g, "geoms", [g]):
+            if isinstance(t, Polygon) and t.area >= min_mm2:
+                out.append(t)
+    return out
+
+
+def weg_innen(poly: Polygon, a, b, px_pro_mm: float = 10.0, stich: float = 1.5):
+    """Kürzester Laufstich-Weg von a nach b, der innerhalb der Form bleibt
+    (für Verbindungen unter der Decklage statt Sprung + Fadenschnitt)."""
+    from shapely.geometry import LineString
+    if LineString([a, b]).within(poly.buffer(0.05)):
+        return geradstich([a, b], stich)[1:]
+    from skimage.graph import MCP_Geometric
+    img, (ox, oy) = _maske(poly.buffer(0.1), px_pro_mm)
+    kosten = np.where(img > 0, 1.0, 1e6)
+
+    def zu_px(p):
+        r = int(round((p[1] - oy + 0.1) * px_pro_mm + 3)); c = int(round((p[0] - ox + 0.1) * px_pro_mm + 3))
+        return min(max(r, 0), img.shape[0] - 1), min(max(c, 0), img.shape[1] - 1)
+
+    m = MCP_Geometric(kosten)
+    m.find_costs([zu_px(a)], [zu_px(b)])
+    pfad = m.traceback(zu_px(b))
+    pts = [((c - 3) / px_pro_mm + ox - 0.1, (r - 3) / px_pro_mm + oy - 0.1) for r, c in pfad]
+    pts = [a] + pts[1:-1] + [b]
+    lin = LineString(pts).simplify(0.1)
+    return geradstich(list(lin.coords), stich)[1:]

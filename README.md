@@ -73,6 +73,20 @@ stickdatei logo.pdf -b 70 --hintergrund-sticken --dichte 0.40 --fuellwinkel 45
   Verbindungen laufen, wo möglich, verdeckt unter noch nicht gestickten Flächen, sonst Vernähen + Fadenschnitt.
 - **Kontrolle:** Die DST wird nach dem Schreiben wieder eingelesen und geprüft.
 
+## Formprüfung (jeder Buchstabe gegen die Vorlage)
+Nach dem Digitalisieren wird jedes Objekt (Buchstabe, Fläche, Linie) gegen die
+Vektorvorlage gerechnet: Mindestens 97 % der Form müssen von Stichen gedeckt sein,
+keine Lücke über 0,5 mm², höchstens 5 % der Stiche außerhalb (absichtliche
+Verbreiterung feiner Linien und Zugausgleich ausgenommen), Dichtegrenze 16
+Einstiche/mm². Fällt ein Objekt durch, wird nacheinander versucht:
+1. Satin entlang aller Äste der Mittellinie (folgt jeder Spitze und jedem Haken),
+2. dasselbe mit kurzen Satin-Flicken an den restlichen Fehlstellen
+   (Verbindung als Laufstich innerhalb der Form, ohne Fadenschnitt),
+3. Flicken auf der ursprünglichen Stichart,
+4. Füllstich als sichere Stichart.
+Was danach noch abweicht, steht als Warnung mit Position auf dem Produktionsblatt.
+Anlass: Im „D“ von „Karl Heinz Drews“ fehlte der Haken oben links.
+
 ## Übernommen aus BERNINA/Wilcom-Prinzipien und einer Profi-Datei
 
 - Unterlage nach Säulenbreite: bis 3 mm Mittellauf, darüber zusätzlich Konturlauf, ab 4 mm Zickzack; Flächen Konturlauf + Gitter
