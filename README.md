@@ -120,6 +120,11 @@ und reduzierte Geschwindigkeit.
 - **Vor jeder Serie einen Probestick auf dem Originalstoff machen.** Dichte und Zugausgleich hängen vom Stoff ab
   (`--dichte`, Werte in `stickdatei/digitize.py` → `Parameter`).
 
+## Design
+Eigenes Erscheinungsbild (`stickdatei/design.py`): Nachtblau #22325A, Kupfer #C8742B
+(Fadenakzent), Leinen #F3EFE8, Text #1E2230; Zeichen: Satin-Zickzack auf einer Naht.
+Gilt für Produktionsblatt, Schriftmuster und Oberfläche.
+
 ## Aufbau
 
 ```

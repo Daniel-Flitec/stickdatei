@@ -7,12 +7,28 @@ from tkinter import filedialog, messagebox, ttk
 
 from .cli import konvertiere, motiv_masse, zielgroesse, text_zu_bild, text_hinweise
 from . import stoffe as S
+from . import design as DS
+
+
+def _kopf(root):
+    """Kopfband im Stickdatei-Design: Nachtblau, Kupfer-Zickzack, Name."""
+    c = tk.Canvas(root, height=64, bg=DS.NACHTBLAU, highlightthickness=0)
+    c.pack(fill="x")
+    c.create_line(18, 36, 74, 36, fill=DS.WEISS, width=2)
+    pts = []
+    for x, y in DS.logo_punkte(22, 22, 48, 26, 4):
+        pts += [x, 22 + 26 - (y - 22)]
+    c.create_line(*pts, fill=DS.KUPFER, width=4, joinstyle="round", capstyle="round")
+    c.create_text(90, 24, text=DS.NAME.upper(), anchor="w", fill=DS.WEISS, font=("Arial", 16, "bold"))
+    c.create_text(90, 46, text=DS.UNTERTITEL, anchor="w", fill="#C9D0E0", font=("Arial", 10))
+    tk.Frame(root, height=3, bg=DS.KUPFER).pack(fill="x")
 
 
 def main():
     root = tk.Tk()
-    root.title("Stickdatei – Bild zu DST")
-    root.geometry("860x700")
+    root.title(f"{DS.NAME} – {DS.UNTERTITEL}")
+    root.geometry("860x760")
+    _kopf(root)
     dateien: list[str] = []
 
     frm = ttk.Frame(root, padding=14)

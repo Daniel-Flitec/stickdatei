@@ -98,21 +98,31 @@ def schriftmuster(text: str, pfad_png: str, pfad_pdf: str | None = None) -> str:
     """Übersicht: der eingegebene Text in allen Schriften, nummeriert."""
     zeilen_h, breite = 170, 1800
     alle = list(SCHRIFTEN.values())
-    img = Image.new("RGB", (breite, 140 + zeilen_h * len(alle)), "white")
+    from . import design as DS
+    tinte, blau, kupfer = DS.hex_rgb(DS.TINTE), DS.hex_rgb(DS.NACHTBLAU), DS.hex_rgb(DS.KUPFER)
+    grau, naht, leinen = DS.hex_rgb(DS.GRAU), DS.hex_rgb(DS.NAHT), DS.hex_rgb(DS.LEINEN)
+    kopf = 150
+    img = Image.new("RGB", (breite, kopf + 30 + zeilen_h * len(alle)), "white")
     d = ImageDraw.Draw(img)
-    titel = _font(SCHRIFTEN["opensans"], 44)
+    titel = _font(SCHRIFTEN["opensans"], 40)
     klein = _font(SCHRIFTEN["opensans"], 26)
-    d.text((40, 30), "Schriftmuster – bitte Nummer oder Namen wählen", font=titel, fill=(35, 39, 42))
-    d.rectangle((40, 100, breite - 40, 106), fill=(122, 181, 29))
+    marke = _font(SCHRIFTEN["opensans"], 30)
+    d.rectangle((0, 0, breite, kopf - 10), fill=blau)
+    d.rectangle((0, kopf - 10, breite, kopf - 4), fill=kupfer)
+    DS.zeichne_logo_pil(d, 40, 38, 52, farbe_linie=DS.WEISS)
+    d.text((140, 30), DS.NAME.upper(), font=marke, fill=(255, 255, 255))
+    d.text((140, 72), "Schriftmuster – bitte Nummer oder Namen wählen", font=titel, fill=(201, 208, 224))
     for i, s in enumerate(alle):
-        y = 140 + i * zeilen_h
-        d.text((40, y + 10), f"{i + 1:>2}. {s.name}", font=klein, fill=(35, 39, 42))
-        d.text((40, y + 48), f"{s.stil}\nab {s.min_hoehe_mm:.0f} mm Höhe", font=klein, fill=(35, 39, 42))
-        probe = rendere_text(text, s, (35, 39, 42), 110)
-        r = min(1.0, (breite - 520) / probe.width, (zeilen_h - 30) / probe.height)
+        y = kopf + 20 + i * zeilen_h
+        if i % 2 == 0:
+            d.rectangle((30, y, breite - 30, y + zeilen_h - 8), fill=leinen)
+        d.text((50, y + 14), f"{i + 1:>2}", font=titel, fill=kupfer)
+        d.text((120, y + 14), s.name, font=klein, fill=tinte)
+        d.text((120, y + 52), f"{s.stil}\nab {s.min_hoehe_mm:.0f} mm Höhe", font=klein, fill=grau)
+        probe = rendere_text(text, s, tinte, 110)
+        r = min(1.0, (breite - 540) / probe.width, (zeilen_h - 30) / probe.height)
         probe = probe.resize((max(1, int(probe.width * r)), max(1, int(probe.height * r))), Image.LANCZOS)
-        img.paste(probe, (480, y + (zeilen_h - probe.height) // 2), probe)
-        d.line((40, y + zeilen_h - 4, breite - 40, y + zeilen_h - 4), fill=(238, 244, 230), width=2)
+        img.paste(probe, (500, y + (zeilen_h - 8 - probe.height) // 2), probe)
     img.save(pfad_png)
     if pfad_pdf:
         img.save(pfad_pdf, "PDF", resolution=150)
