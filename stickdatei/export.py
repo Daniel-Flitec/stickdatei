@@ -87,6 +87,8 @@ def baue_muster(bloecke, farben_threads, P: Parameter):
             if pos is not None:
                 erlaubt = unary_union(rest_polys).buffer(0.1) if rest_polys else None
                 verb = _verbinden(pos, pts[0], erlaubt, P)
+                if verb is None and erlaubt is not None:
+                    verb = _weg_unter_rest(pos, pts[0], erlaubt)
                 if verb is not None:
                     for p in verb:
                         pat.add_stitch_absolute(pe.STITCH, *u(p)); n_block += 1
@@ -148,6 +150,22 @@ def dichte_pruefung(pat, zelle_mm=1.0):
 
 GRENZE_NEST = 8  # Einstiche im Umkreis 0,5 mm (1 mm Durchmesser); darüber Fadenriss-Gefahr
 GRENZE_EINSTICHE = 16  # mehr Einstiche je mm² -> Risiko Fadenriss / Stoffschaden
+
+
+def _weg_unter_rest(a, b, erlaubt, max_mm: float = 25.0):
+    """Verbindung zum nächsten Buchstaben einer Schreibschrift als Laufstich
+    unter noch zu stickenden Flächen (verdeckt, kein Sprung, kein Schnitt)."""
+    from shapely.geometry import Point
+    from . import geometrie as G
+    pa, pb = Point(a), Point(b)
+    for teil in G._polys(erlaubt):
+        if teil.buffer(0.05).contains(pa) and teil.buffer(0.05).contains(pb):
+            weg = G.weg_innen(teil, a, b)
+            if not weg:
+                return None
+            L = sum(math.dist(p, q) for p, q in zip([a] + weg, weg))
+            return weg if L <= max_mm and L <= 3.0 * math.dist(a, b) + 3.0 else None
+    return None
 
 
 def nester_pruefung(pat, r=0.5):

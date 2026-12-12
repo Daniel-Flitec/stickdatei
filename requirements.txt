@@ -7,3 +7,5 @@ pymupdf
 pillow
 reportlab
 scipy
+uharfbuzz
+fonttools

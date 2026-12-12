@@ -508,6 +508,9 @@ def satin_mittellinie(poly: Polygon, dichte: float, zugausgleich: float, max_bre
     return out, unterlage
 
 
+SPITZE_FAKTOR = 1.0  # Ast bleibt, wenn er mehr als 1 Strichhalbbreite über den Knoten hinausragt
+
+
 def mittellinien_netz(poly: Polygon, px_pro_mm: float = 20.0, mit_kanten: bool = False, start_pt=None):
     """Für feine, verzweigte Linien (z. B. Gitter): Mittellinie als ein
     durchgehender Weg (Tiefensuche, Rückwege laufen über schon gestickte
@@ -543,7 +546,12 @@ def mittellinien_netz(poly: Polygon, px_pro_mm: float = 20.0, mit_kanten: bool =
                 weg_s.append(cur)
             # Ast kürzer als der Randabstand am Knoten (+30 %): nur ein Skelett-
             # Artefakt in einer breiteren Stelle (z. B. Ecke eines Strichs)
-            if len(weg_s) <= max(spur, 1.3 * float(dt[cur]) + dt[e]) and len(nb(cur)) > 2:
+            # Ausnahme Spitzen (z. B. Mittelzacke des „w“, Kehre oben im „r“):
+            # ragt der Ast deutlich über den Inkreis am Knoten hinaus, ist er
+            # ein echter Strich und bleibt erhalten
+            ueberstand = len(weg_s) + float(dt[e]) - float(dt[cur])
+            artefakt = len(weg_s) <= spur or ueberstand < SPITZE_FAKTOR * r_med
+            if len(weg_s) <= max(spur, 1.3 * float(dt[cur]) + dt[e]) and artefakt and len(nb(cur)) > 2:
                 for q in weg_s:
                     pix.discard(q)
                 geaendert = True
@@ -894,27 +902,61 @@ def fehlstellen(poly: Polygon, punkte, px_pro_mm: float = 20.0, faden_mm: float 
     return out
 
 
-def weg_innen(poly: Polygon, a, b, px_pro_mm: float = 10.0, stich: float = 1.5):
-    """Kürzester Laufstich-Weg von a nach b, der innerhalb der Form bleibt
-    (für Verbindungen unter der Decklage statt Sprung + Fadenschnitt)."""
-    from shapely.geometry import LineString
-    if LineString([a, b]).within(poly.buffer(-0.2)):
-        return geradstich([a, b], stich)[1:]
-    from skimage.graph import MCP_Geometric
-    # Kosten: Innenbereich (0,25 mm vom Rand) billig, Randsaum teuer,
+def _weg_kostenkarte(poly: Polygon, px_pro_mm: float, gestickt=None):
+    # Kosten: Innenbereich (0,35 mm vom Rand) billig, Randsaum teuer,
     # außerhalb verboten -> der Laufstich bleibt unter der Decklage
     img, (ox, oy) = _maske(poly.buffer(0.1), px_pro_mm)
     dt = cv2.distanceTransform(img, cv2.DIST_L2, 3) / px_pro_mm
     kosten = np.where(img > 0, np.where(dt >= 0.35, 1.0, 20.0), 1e6)
+    if gestickt is not None and not gestickt.is_empty:
+        # schon gestickte Säulen meiden: Laufstiche oben auf dem Satin wären
+        # sichtbar, unter noch folgenden Säulen verschwinden sie
+        g = np.zeros_like(img)
+        def ring(cs):
+            return np.round(np.array([((x - ox + 0.1) * px_pro_mm + 3, (y - oy + 0.1) * px_pro_mm + 3)
+                                      for x, y in cs])).astype(np.int32)
+        for q in _polys(gestickt):
+            cv2.fillPoly(g, [ring(q.exterior.coords)], 1)
+            for h in q.interiors:
+                cv2.fillPoly(g, [ring(h.coords)], 0)
+        kosten = np.where((g > 0) & (kosten < 1e6), kosten * GESTICKT_KOSTEN, kosten)
 
     def zu_px(p):
         r = int(round((p[1] - oy + 0.1) * px_pro_mm + 3)); c = int(round((p[0] - ox + 0.1) * px_pro_mm + 3))
         return min(max(r, 0), img.shape[0] - 1), min(max(c, 0), img.shape[1] - 1)
 
+    def zu_mm(rc):
+        r, c = rc
+        return ((c - 3) / px_pro_mm + ox - 0.1, (r - 3) / px_pro_mm + oy - 0.1)
+    return kosten, zu_px, zu_mm
+
+
+GESTICKT_KOSTEN = 25.0
+
+
+def wege_innen(poly: Polygon, a, ziele, px_pro_mm: float = 10.0, gestickt=None):
+    """Kosten (mm, Strafaufschlag über gestickten Flächen) und Rückverfolgung
+    von a zu mehreren Zielen mit einer einzigen Suche."""
+    from skimage.graph import MCP_Geometric
+    kosten, zu_px, zu_mm = _weg_kostenkarte(poly, px_pro_mm, gestickt)
+    m = MCP_Geometric(kosten)
+    cum, _ = m.find_costs([zu_px(a)])
+    return [float(cum[zu_px(z)]) / px_pro_mm for z in ziele]
+
+
+def weg_innen(poly: Polygon, a, b, px_pro_mm: float = 10.0, stich: float = 1.5, gestickt=None):
+    """Kürzester Laufstich-Weg von a nach b, der innerhalb der Form bleibt
+    (für Verbindungen unter der Decklage statt Sprung + Fadenschnitt)."""
+    from shapely.geometry import LineString
+    if LineString([a, b]).within(poly.buffer(-0.2)) and (
+            gestickt is None or gestickt.is_empty or LineString([a, b]).intersection(gestickt).length < 0.3):
+        return geradstich([a, b], stich)[1:]
+    from skimage.graph import MCP_Geometric
+    kosten, zu_px, zu_mm = _weg_kostenkarte(poly, px_pro_mm, gestickt)
     m = MCP_Geometric(kosten)
     m.find_costs([zu_px(a)], [zu_px(b)])
     pfad = m.traceback(zu_px(b))
-    pts = [((c - 3) / px_pro_mm + ox - 0.1, (r - 3) / px_pro_mm + oy - 0.1) for r, c in pfad]
+    pts = [zu_mm(rc) for rc in pfad]
     pts = [a] + pts[1:-1] + [b]
     lin = LineString(pts).simplify(0.1)
     return geradstich(list(lin.coords), stich)[1:]
@@ -981,3 +1023,564 @@ def ausduennen(punkte, raster: Einstichraster, max_nachbarn: int = 7, max_stich:
     out.append(punkte[-1])
     raster.add(punkte[-1])
     return out, weg
+
+
+def striche(poly: Polygon, px_pro_mm: float = 20.0, start_pt=None, ueberlapp_mm: float = 0.3):
+    """Zerlegt eine verbundene Form (z. B. Schreibschrift-Wort) in einzelne
+    Striche, wie ein Digitalisierer es von Hand tut: An jeder Kreuzung läuft
+    der Strich in die Richtung weiter, die am geradesten anschließt. Jeder
+    Strich bekommt seine eigene Teilfläche (mit kleiner Überlappung), damit
+    er als einfache, saubere Satinsäule gestickt werden kann – so wie ein
+    einzelner Buchstabe ohne Abzweigungen.
+    Rückgabe: Liste von Teilflächen (Polygon) in Stickreihenfolge, oder None."""
+    from scipy import ndimage
+
+    schritte = mittellinien_netz(poly, px_pro_mm, mit_kanten=True)
+    if not schritte:
+        return None
+    kanten = [(np.array(w, float), float(np.median(r)) if r else 0.3) for w, neu, frei, r in schritte if neu]
+    if not kanten:
+        return None
+    r_typ = float(np.median([k[1] for k in kanten]))
+    # Knoten: Endpunkte, die näher als ~1 Strichbreite beieinander liegen, sind ein Knoten
+    enden = []
+    for i, (w, _) in enumerate(kanten):
+        enden.append((i, 0, w[0])); enden.append((i, 1, w[-1]))
+    knoten_id = {}
+    zentren = []
+    for i, s, p in enden:
+        for k, z in enumerate(zentren):
+            if math.dist(p, z) < 1.2 * r_typ + 0.1:
+                knoten_id[(i, s)] = k
+                break
+        else:
+            knoten_id[(i, s)] = len(zentren)
+            zentren.append(tuple(p))
+    # Kanten, die ganz innerhalb eines Knotens liegen, entfallen
+    echte = [i for i in range(len(kanten)) if knoten_id[(i, 0)] != knoten_id[(i, 1)]
+             or LineString(kanten[i][0]).length > 2.5 * r_typ]
+    if not echte:
+        return None
+
+    def richtung(i, s):
+        """Richtung der Kante i, vom Knoten weg (s=0 Anfang, s=1 Ende), gemessen über ~1,5 r."""
+        w = kanten[i][0] if s == 0 else kanten[i][0][::-1]
+        L = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(w, axis=0).T))])
+        j = int(np.searchsorted(L, max(1.5 * r_typ, 0.6)))
+        j = min(max(j, 1), len(w) - 1)
+        v = w[j] - w[0]
+        n = math.hypot(*v) or 1.0
+        return v / n
+
+    # an jedem Knoten die Kantenenden paaren, die am geradesten durchlaufen
+    am_knoten = {}
+    for i in echte:
+        for s in (0, 1):
+            am_knoten.setdefault(knoten_id[(i, s)], []).append((i, s))
+    partner = {}
+    for k, ends in am_knoten.items():
+        paare = []
+        for a in range(len(ends)):
+            for b in range(a + 1, len(ends)):
+                if ends[a][0] == ends[b][0]:
+                    continue
+                d1, d2 = richtung(*ends[a]), richtung(*ends[b])
+                abw = math.degrees(math.acos(max(-1.0, min(1.0, float(-(d1 @ d2))))))
+                paare.append((abw, ends[a], ends[b]))
+        paare.sort()
+        frei = set(ends)
+        for abw, ea, eb in paare:
+            if abw > 55 or ea not in frei or eb not in frei:
+                continue
+            partner[ea] = eb; partner[eb] = ea
+            frei.discard(ea); frei.discard(eb)
+    # Ketten bilden
+    benutzt = set()
+    ketten = []
+    for i0 in echte:
+        if i0 in benutzt:
+            continue
+        # zum Kettenanfang laufen
+        i, s = i0, 0
+        gesehen = {i0}
+        while (i, s) in partner:
+            j, t = partner[(i, s)]
+            if j in gesehen:
+                break
+            gesehen.add(j)
+            i, s = j, 1 - t
+        # (i, s) ist jetzt ein freies Ende: von dort die Kette ablaufen
+        kette = []
+        cur, ende = i, s
+        while cur not in benutzt:
+            benutzt.add(cur)
+            w = kanten[cur][0] if ende == 0 else kanten[cur][0][::-1]
+            kette.append(w)
+            weiter = partner.get((cur, 1 - ende))
+            if weiter is None:
+                break
+            cur, ende = weiter
+        ketten.append(np.concatenate(kette))
+    # Spitzen (spitz zulaufende Zacken, z. B. Mitte des „w“): Endet ein Strich
+    # an einem Knoten, von dem ein kurzer Ast zu einer freien Spitze führt,
+    # und zeigt er ungefähr in diese Richtung, läuft er bis in die Spitze
+    # weiter (beide Striche teilen sich die Spitze, wie von Hand digitalisiert)
+    grad_k = {k: len(v) for k, v in am_knoten.items()}
+    unpaar = {}
+    for k, ends in am_knoten.items():
+        for e_ in ends:
+            if e_ not in partner and len(ends) >= 3:
+                unpaar[tuple(np.round(kanten[e_[0]][0][0 if e_[1] == 0 else -1], 6))] = (e_, k)
+    for ki, kette in enumerate(ketten):
+        for seite in (0, 1):
+            p = tuple(np.round(kette[0 if seite == 0 else -1], 6))
+            if p not in unpaar:
+                continue
+            (i, s_), k = unpaar[p]
+            d_in = -richtung(i, s_)  # Richtung in den Knoten hinein
+            best = None
+            for (j, t) in am_knoten[k]:
+                if j == i:
+                    continue
+                grenze_abw = 80.0
+                if (j, t) in partner:
+                    # Ast gehört schon zu einem Strich: nur teilen, wenn beide
+                    # ähnlich steil hineinlaufen (Zacke), nicht bei geradem
+                    # Durchlauf (Stamm des „r“)
+                    pj = partner[(j, t)]
+                    dev_p = math.degrees(math.acos(max(-1.0, min(1.0, float(-(richtung(*pj) @ richtung(j, t)))))))
+                    grenze_abw = min(80.0, dev_p + 25.0)
+                ander = knoten_id[(j, 1 - t)]
+                lang = LineString(kanten[j][0]).length
+                if grad_k.get(ander, 1) != 1 or lang > 4 * r_typ + 1.0:
+                    continue  # kein Zacken mit freier Spitze
+                abw = math.degrees(math.acos(max(-1.0, min(1.0, float(d_in @ richtung(j, t))))))
+                if abw <= grenze_abw and (best is None or abw < best[0]):
+                    best = (abw, j, t)
+            if best is None:
+                continue
+            _, j, t = best
+            w = kanten[j][0] if t == 0 else kanten[j][0][::-1]
+            if seite == 1:
+                kette = np.concatenate([kette, w])
+            else:
+                kette = np.concatenate([w[::-1], kette])
+        ketten[ki] = kette
+    if not ketten:
+        return None
+    # Randabstand (halbe Strichbreite) entlang jeder Kette aus der Originalform
+    img, (ox, oy) = _maske(poly, px_pro_mm)
+    dtm = cv2.distanceTransform(img, cv2.DIST_L2, 5) / px_pro_mm
+    grad = {k: len(v) for k, v in am_knoten.items()}
+
+    def frei_ende(p):
+        # freies Strichende: kein anderer Strich in der Nähe
+        for kk, z in enumerate(zentren):
+            if math.dist(p, z) < 1.2 * r_typ + 0.1:
+                return grad.get(kk, 1) <= 1
+        return True
+
+    out = []
+    for k in ketten:
+        # doppelte Punkte an den Kettengliedern entfernen
+        k2 = [tuple(k[0])]
+        for q in k[1:]:
+            if math.dist(q, k2[-1]) > 1e-6:
+                k2.append(tuple(q))
+        if len(k2) < 2:
+            continue
+        rad = []
+        for x, y in k2:
+            c = int(round((x - ox) * px_pro_mm + 3)); r = int(round((y - oy) * px_pro_mm + 3))
+            r = min(max(r, 0), img.shape[0] - 1); c = min(max(c, 0), img.shape[1] - 1)
+            rad.append(float(dtm[r, c]))
+        out.append((k2, rad, (frei_ende(k2[0]), frei_ende(k2[-1]))))
+    if not out:
+        return None
+    # Reihenfolge: jeweils der nächstgelegene Strich, passende Richtung
+    pos = start_pt if start_pt is not None else out[0][0][0]
+    rest = out
+    folge = []
+    while rest:
+        j = min(range(len(rest)), key=lambda q: min(math.dist(pos, rest[q][0][0]), math.dist(pos, rest[q][0][-1])))
+        w, rad, fr = rest.pop(j)
+        if math.dist(pos, w[-1]) < math.dist(pos, w[0]):
+            w, rad, fr = w[::-1], rad[::-1], (fr[1], fr[0])
+        folge.append((w, rad, fr))
+        pos = w[-1]
+    return folge
+
+
+def satin_striche(poly: Polygon, dichte: float, zugausgleich: float, max_breite: float, start_pt=None):
+    """Verbundene Schreibschrift Strich für Strich als Satinsäulen (jede wie
+    ein einzelner, sauberer Buchstabe). Rückgabe: Liste von Zickzack-Listen."""
+    st = striche(poly, start_pt=start_pt)
+    if not st:
+        return None
+    huelle = poly.buffer(zugausgleich + 0.05)
+    huelle_rand = huelle.boundary
+    saeulen = []
+    for w, rad, frei in st:
+        m = float(np.median(rad))
+        rad = [min(x, 1.15 * m) for x in rad]
+        z = _saeule(w, rad, dichte, zugausgleich, max_breite / 2, frei)
+        z = [p if huelle.contains(Point(p)) else nearest_points(huelle_rand, Point(p))[0].coords[0] for p in z]
+        if len(z) >= 2:
+            saeulen.append(z)
+    return saeulen or None
+
+
+def _strahl(poly_rand, c, v, laenge):
+    """Abstand vom Punkt c in Richtung v bis zum ersten Treffer auf dem
+    Formrand (oder None, wenn innerhalb 'laenge' kein Rand liegt)."""
+    seg = LineString([c, (c[0] + v[0] * laenge, c[1] + v[1] * laenge)])
+    hit = poly_rand.intersection(seg)
+    if hit.is_empty:
+        return None
+    pts = [g for g in getattr(hit, "geoms", [hit])]
+    best = None
+    for g in pts:
+        for q in g.coords:
+            d = math.dist(c, q)
+            if d > 1e-4 and (best is None or d < best):
+                best = d
+    return best
+
+
+def _glaetten(a, fenster_mm=0.5):
+    d = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(a, axis=0).T))])
+    if d[-1] < 1e-6:
+        return a
+    b = a.copy()
+    for i in range(1, len(a) - 1):
+        m = (d >= d[i] - fenster_mm / 2) & (d <= d[i] + fenster_mm / 2)
+        b[i] = a[m].mean(0)
+    return b
+
+
+ECKE_UEBERSTAND = 0.6  # Säulen an geteilten Ecken überlappen um 1 Halbbreite
+ECKE_GRAD = 75.0  # schärfere Richtungswechsel (über ±1,2 Halbbreiten) werden geteilt
+
+
+def _ecken_teilen(a, r_typ, grenze_grad=ECKE_GRAD):
+    """Teilt einen Strich an scharfen Ecken (z. B. Spitze unten im „w“):
+    Satin über eine spitze Kehre fächert unsauber auf; Profis setzen dort
+    zwei Säulen, die sich an der Ecke überlappen."""
+    d = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(a, axis=0).T))])
+    L = d[-1]
+    h = max(0.45, 1.2 * r_typ)
+    if L < 4 * h:
+        return [a]
+    winkel = np.zeros(len(a))
+    for i in range(len(a)):
+        if d[i] < h or d[i] > L - h:
+            continue
+        p0 = np.array([np.interp(d[i] - h, d, a[:, 0]), np.interp(d[i] - h, d, a[:, 1])])
+        p2 = np.array([np.interp(d[i] + h, d, a[:, 0]), np.interp(d[i] + h, d, a[:, 1])])
+        v1, v2 = a[i] - p0, p2 - a[i]
+        n1, n2 = np.hypot(*v1), np.hypot(*v2)
+        if n1 < 1e-6 or n2 < 1e-6:
+            continue
+        winkel[i] = math.degrees(math.acos(max(-1.0, min(1.0, float(v1 @ v2 / (n1 * n2))))))
+    teile, start = [], 0
+    i = 0
+    while i < len(a):
+        if winkel[i] > grenze_grad:
+            j = i
+            while j + 1 < len(a) and winkel[j + 1] > grenze_grad:
+                j += 1
+            k = i + int(np.argmax(winkel[i:j + 1]))
+            if d[k] - d[start] > 1.5 * h:
+                teile.append(a[start:k + 1])
+                start = k
+            i = j + 1
+        else:
+            i += 1
+    teile.append(a[start:])
+    return [t for t in teile if len(t) >= 2]
+
+
+def saeule_am_rand(poly: Polygon, weg, rad_typ, dichte, zug, r_max, frei, ecke=(False, False), verlaengerung=None,
+                   min_breite: float = 0.0, gehrung=(None, None)):
+    """Satinsäule entlang einer Mittellinie, deren Einstiche exakt auf dem
+    Vektorrand liegen (Strahl senkrecht zur Strichrichtung bis zur Kante),
+    wie beim Digitalisieren von Hand mit Säule-A/B-Kanten. Freie Enden und
+    Ecken werden bis an die Spitze der Vorlage verlängert, die Rundung
+    verjüngt sich dabei von selbst."""
+    a = _glaetten(np.array(weg, float))
+    if len(a) < 2:
+        return []
+    rand = poly.boundary
+    grenze = min(r_max, 1.35 * rad_typ + 0.15)
+    d = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(a, axis=0).T))])
+    L = d[-1]
+    if L < 0.05:
+        return []
+
+    def tangente(s, h=0.5):
+        s1, s2 = max(0, s - h), min(L, s + h)
+        t = np.array([np.interp(s2, d, a[:, 0]) - np.interp(s1, d, a[:, 0]),
+                      np.interp(s2, d, a[:, 1]) - np.interp(s1, d, a[:, 1])])
+        n = np.hypot(*t) or 1.0
+        return t / n
+
+    # Verlängerung bis zur Spitze/Ecke der Vorlage
+    def verl(s, sign, aktiv, ecke_=False):
+        if not aktiv:
+            return 0.0
+        t = tangente(s) * sign
+        c = (np.interp(s, d, a[:, 0]), np.interp(s, d, a[:, 1]))
+        hit = _strahl(rand, c, t, 3 * rad_typ + 1.0)
+        if hit is None:
+            return 0.0
+        d_ = max(0.0, hit - 0.12)
+        # an Ecken nur bis knapp über die Mitte des anderen Strichs (sonst
+        # Fächer über die Nachbarsäule); freie Enden bis zur Spitze
+        return min(d_, ECKE_UEBERSTAND * rad_typ) if ecke_ else d_
+
+    if verlaengerung is not None:
+        vor, nach = verlaengerung
+    else:
+        vor = verl(0.0, -1, frei[0] or ecke[0], ecke[0] and not frei[0])
+        nach = verl(L, 1, frei[1] or ecke[1], ecke[1] and not frei[1])
+    schritt = dichte / 2
+    n = max(2, int(round((L + vor + nach) / schritt)))
+    t0, t1 = tangente(0.0), tangente(L)
+    out = []
+    for i in range(n + 1):
+        s_ = -vor + (L + vor + nach) * i / n
+        sc = min(max(s_, 0.0), L)
+        t = t0 if s_ < 0 else (t1 if s_ > L else tangente(sc))
+        c = np.array([np.interp(sc, d, a[:, 0]), np.interp(sc, d, a[:, 1])])
+        if s_ < 0:
+            c = c + t * s_
+        elif s_ > L:
+            c = c + t * (s_ - L)
+        nrm = np.array([-t[1], t[0]])
+        # Gehrung an geteilten Ecken: Stiche drehen sich zur Winkelhalbierenden,
+        # beide Säulen stoßen sauber aneinander (keine Überkreuzung, kein Fächer)
+        g_lim = grenze
+        B = 1.5 * rad_typ + 0.2
+        for g, abst in ((gehrung[0], s_), (gehrung[1], L - s_)):
+            if g is None or abst >= B:
+                continue
+            gv = np.array(g, float)
+            if gv @ nrm < 0:
+                gv = -gv
+            w_ = 1.0 - max(0.0, abst) / B
+            nrm = nrm * (1 - w_) + gv * w_
+            nrm = nrm / (np.hypot(*nrm) or 1.0)
+            g_lim = grenze * (1 + 1.5 * w_)
+        seite = 1 if i % 2 == 0 else -1
+        v = nrm * seite
+        # Reichweite nach der örtlichen Strichbreite (Schreibschriften haben
+        # dicke Ab- und dünne Aufstriche), nicht nach dem Mittelwert
+        r_loc = rand.distance(Point(tuple(c))) if poly.contains(Point(tuple(c))) else rad_typ
+        lim = max(g_lim, min(r_max, 1.35 * r_loc + 0.15) * (g_lim / grenze))
+        r = _strahl(rand, tuple(c), tuple(v), lim)
+        if r is None:
+            # Kreuzung: kein Rand in Reichweite → örtliche bzw. typische Strichbreite
+            r = min(max(rad_typ, r_loc), lim)
+        aussen = s_ < 0 or s_ > L
+        if aussen and r < 0.08:
+            continue
+        if aussen:
+            r = min(r, rad_typ)  # über das Strichende hinaus nie breiter als der Strich
+        halb = r + zug
+        if not aussen:
+            # Mindestbreite: schmale Säulen sinken sonst in Maschenware ein
+            halb = max(halb, min_breite / 2)
+        out.append(tuple(c + v * halb))
+    return kurze_stiche(out)
+
+
+def _saeulen_flaeche(z):
+    """Fläche, die eine Zickzack-Säule bedeckt (linke + rechte Einstiche)."""
+    from shapely.geometry import MultiPoint
+    if len(z) < 3:
+        return LineString(z).buffer(0.2) if len(z) == 2 else Polygon()
+    teile = [MultiPoint(z[i:i + 3]).convex_hull for i in range(len(z) - 2)]
+    return unary_union(teile).buffer(0.05)
+
+
+def satin_striche_rand(poly: Polygon, dichte: float, zugausgleich: float, max_breite: float, start_pt=None,
+                       min_breite: float = 0.0, mit_mitte: bool = False):
+    """Wie satin_striche, aber Säulenkanten exakt am Vektorrand und
+    Teilung an spitzen Ecken (jede Säule so sauber wie ein Einzelstrich).
+    Strichenden, an denen kein anderer Strich weiterläuft (z. B. Fuß des
+    „r“, Kugelenden), werden bis an den Rand der Vorlage verlängert."""
+    st = striche(poly, start_pt=start_pt)
+    if not st:
+        return None
+    rand = poly.boundary
+    teile_alle = []
+    gehr = {}
+    for w, rad, frei in st:
+        m = float(np.median(rad))
+        teile = _ecken_teilen(_glaetten(np.array(w, float)), m)
+        for k, t in enumerate(teile):
+            f0 = frei[0] if k == 0 else False
+            f1 = frei[1] if k == len(teile) - 1 else False
+            e0, e1 = k > 0, k < len(teile) - 1
+            teile_alle.append([t, m, (f0, f1), (e0, e1)])
+        # Gehrungslinie je Ecke: Winkelhalbierende der beiden Schenkel
+        for k in range(len(teile) - 1):
+            a1, a2 = np.array(teile[k], float), np.array(teile[k + 1], float)
+            h = max(0.45, 1.2 * m)
+            def richt(arr, vom_ende):
+                d_ = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(arr, axis=0).T))])
+                if vom_ende:
+                    q = np.array([np.interp(d_[-1] - h, d_, arr[:, 0]), np.interp(d_[-1] - h, d_, arr[:, 1])])
+                    v_ = q - arr[-1]
+                else:
+                    q = np.array([np.interp(h, d_, arr[:, 0]), np.interp(h, d_, arr[:, 1])])
+                    v_ = q - arr[0]
+                return v_ / (np.hypot(*v_) or 1.0)
+            b = richt(a1, True) + richt(a2, False)
+            nb_ = np.hypot(*b)
+            if nb_ > 0.2:
+                b = b / nb_
+                gehr[(len(teile_alle) - len(teile) + k, 1)] = tuple(b)
+                gehr[(len(teile_alle) - len(teile) + k + 1, 0)] = tuple(b)
+    # 1. Durchgang: Säulen mit Verlängerung nur an freien Enden und Ecken
+    # Eck-Stöße zwischen zwei verschiedenen Strichen (z. B. Schulter von
+    # „r“ und „n“): ebenfalls auf Gehrung stoßen lassen
+    def aus_richtung(t, seite, m):
+        arr = np.array(t, float)
+        d_ = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(arr, axis=0).T))])
+        h = min(max(0.45, 1.2 * m), d_[-1])
+        if seite == 0:
+            q = np.array([np.interp(h, d_, arr[:, 0]), np.interp(h, d_, arr[:, 1])]); v_ = q - arr[0]
+        else:
+            q = np.array([np.interp(d_[-1] - h, d_, arr[:, 0]), np.interp(d_[-1] - h, d_, arr[:, 1])]); v_ = q - arr[-1]
+        return v_ / (np.hypot(*v_) or 1.0)
+    for i, (ti, mi, fi, ei) in enumerate(teile_alle):
+        for si in (0, 1):
+            if fi[si] or ei[si] or (i, si) in gehr:
+                continue
+            pi = ti[0] if si == 0 else ti[-1]
+            for j, (tj, mj, fj, ej) in enumerate(teile_alle):
+                if j <= i:
+                    continue
+                for sj in (0, 1):
+                    if fj[sj] or ej[sj] or (j, sj) in gehr:
+                        continue
+                    pj = tj[0] if sj == 0 else tj[-1]
+                    if math.dist(pi, pj) > 1.5 * max(mi, mj) + 0.2:
+                        continue
+                    b = aus_richtung(ti, si, mi) + aus_richtung(tj, sj, mj)
+                    nb_ = np.hypot(*b)
+                    if nb_ > 0.2:
+                        gehr[(i, si)] = tuple(b / nb_)
+                        gehr[(j, sj)] = tuple(b / nb_)
+
+    def g_(i):
+        return (gehr.get((i, 0)), gehr.get((i, 1)))
+    # an Gehrungen nicht verlängern: die Ecke wird über die Gehrung gedeckt
+    ecken = [(e[0] and g_(i)[0] is None, e[1] and g_(i)[1] is None) for i, (t, m, f, e) in enumerate(teile_alle)]
+    erste = [saeule_am_rand(poly, t, m, dichte, zugausgleich, max_breite / 2, f, ecken[i], min_breite=min_breite,
+                            gehrung=g_(i)) for i, (t, m, f, e) in enumerate(teile_alle)]
+    flaechen = [_saeulen_flaeche(z) for z in erste]
+    # 2. Durchgang: Enden an Kreuzungen (T-Stöße) bis an die Kante des
+    # durchlaufenden Strichs zurücknehmen (0,3 mm Überlappung), statt quer
+    # über ihn zu fächern – wie beim Digitalisieren von Hand
+    def enden_nahe(i, p, abstand):
+        """Endet ein anderer Strich nahe p? (Eck-Stoß statt T-Stoß)"""
+        for j, (tj, mj, fj, ej) in enumerate(teile_alle):
+            if j != i and min(math.dist(p, tj[0]), math.dist(p, tj[-1])) < abstand:
+                return True
+        return False
+
+    def durchlaufend(i, p, m):
+        """Flächen der Striche, die an p durchlaufen (T-Stoß)."""
+        out = []
+        for j, (tj, mj, fj, ej) in enumerate(teile_alle):
+            if j == i or flaechen[j].is_empty:
+                continue
+            if LineString(tj).distance(Point(p)) < 1.3 * max(m, mj) and \
+                    min(math.dist(p, tj[0]), math.dist(p, tj[-1])) > 2.0 * max(m, mj):
+                out.append(flaechen[j])
+        return unary_union(out) if out else None
+
+    for i, (t, m, f, e) in enumerate(teile_alle):
+        a = np.array(t, float)
+        dd = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(a, axis=0).T))])
+        L = dd[-1]
+        s0, s1 = 0.0, L
+        for seite in (0, 1):
+            if f[seite] or e[seite]:
+                continue
+            andere = durchlaufend(i, tuple(a[0] if seite == 0 else a[-1]), m)
+            if andere is None:
+                continue
+            innen = andere.buffer(-0.05)
+            idx = range(len(a)) if seite == 0 else range(len(a) - 1, -1, -1)
+            grenze = None
+            for k in idx:
+                if not innen.contains(Point(a[k])):
+                    grenze = dd[k]
+                    break
+            if grenze is None:
+                continue
+            if seite == 0:
+                s0 = max(0.0, grenze - 0.3)
+            else:
+                s1 = min(L, grenze + 0.3)
+        if (s0 > 0 or s1 < L) and s1 - s0 >= 0.5 * L and s1 - s0 > 0.6:
+            tt = np.concatenate([[s0], dd[(dd > s0) & (dd < s1)], [s1]])
+            neu = np.stack([np.interp(tt, dd, a[:, 0]), np.interp(tt, dd, a[:, 1])], 1)
+            teile_alle[i][0] = neu
+            erste[i] = saeule_am_rand(poly, neu, m, dichte, zugausgleich, max_breite / 2, f, ecken[i],
+                                      min_breite=min_breite, gehrung=g_(i))
+            flaechen[i] = _saeulen_flaeche(erste[i])
+    # 3. Durchgang: übrige Enden verlängern, wenn dahinter Vorlage liegt,
+    # die kein anderer Strich deckt
+    saeulen = []
+    for i, (t, m, f, e) in enumerate(teile_alle):
+        andere = unary_union([fl for j, fl in enumerate(flaechen) if j != i and not fl.is_empty])
+        ext = []
+        for seite in (0, 1):
+            p = t[0] if seite == 0 else t[-1]
+            q = t[min(len(t) - 1, 8)] if seite == 0 else t[max(0, len(t) - 9)]
+            v = np.array(p, float) - np.array(q, float)
+            nv = np.hypot(*v)
+            if nv < 1e-6:
+                ext.append(None); continue
+            v = v / nv
+            hit = _strahl(rand, tuple(p), tuple(v), 3 * m + 1.0)
+            if f[seite] or e[seite] or hit is None or enden_nahe(i, tuple(p), 1.5 * m + 0.2):
+                ext.append(None); continue
+            hit = max(0.0, hit - 0.12)
+            probe = [Point(p[0] + v[0] * hit * x, p[1] + v[1] * hit * x) for x in (0.6, 0.85)]
+            frei_flaeche = not any(andere.contains(pp) for pp in probe)
+            ext.append(hit if frei_flaeche and hit > 0.6 * m else None)
+        if ext[0] is None and ext[1] is None:
+            z = erste[i]
+        else:
+            # automatische Verlängerung der anderen Seite wie im 1. Durchgang
+            z0 = erste[i]
+            d_auto = _auto_verl(poly, t, m, f, ecken[i])
+            vor = ext[0] if ext[0] is not None else d_auto[0]
+            nach = ext[1] if ext[1] is not None else d_auto[1]
+            z = saeule_am_rand(poly, t, m, dichte, zugausgleich, max_breite / 2, f, ecken[i], (vor, nach),
+                               min_breite=min_breite, gehrung=g_(i)) or z0
+        if len(z) >= 2:
+            saeulen.append((z, _glaetten(np.array(t, float)).tolist()) if mit_mitte else z)
+    return saeulen or None
+
+
+def _auto_verl(poly, t, m, f, e):
+    a = _glaetten(np.array(t, float))
+    rand = poly.boundary
+    out = []
+    for seite, aktiv in ((0, f[0] or e[0]), (1, f[1] or e[1])):
+        if not aktiv:
+            out.append(0.0); continue
+        p = a[0] if seite == 0 else a[-1]
+        q = a[min(len(a) - 1, 10)] if seite == 0 else a[max(0, len(a) - 11)]
+        v = p - q
+        n = np.hypot(*v) or 1.0
+        hit = _strahl(rand, tuple(p), tuple(v / n), 3 * m + 1.0)
+        d_ = max(0.0, hit - 0.12) if hit else 0.0
+        out.append(min(d_, ECKE_UEBERSTAND * m) if (e[seite] and not f[seite]) else d_)
+    return tuple(out)

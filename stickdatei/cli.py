@@ -73,13 +73,40 @@ def text_zu_bild(text, schrift_name, textfarbe, ausgabe):
         if not treffer:
             raise ValueError(f"Madeira-Nummer {tf} nicht gefunden")
         rgb = treffer[0].rgb
-    img = rendere_text(text.replace("\\n", "\n"), schrift, rgb, groesse_px=900)
     ziel = ausgabe or "."
     os.makedirs(ziel, exist_ok=True)
     name = "".join(ch if ch.isalnum() else "_" for ch in text.replace("\\n", " "))[:30].strip("_") or "text"
     pfad = os.path.join(ziel, f"{name}.png")
+    from .text import rendere_glyphen
+    r = rendere_glyphen(text.replace("\\n", "\n"), schrift, rgb, groesse_px=900)
+    if r is not None:
+        # Glyphmasken neben dem Bild ablegen: daraus wird Buchstabe für
+        # Buchstabe digitalisiert (wie das saubere Einzel-„D“)
+        img, masken, zeichen = r
+        np.savez_compressed(os.path.splitext(pfad)[0] + "_glyphen.npz",
+                            masken=np.packbits(np.stack(masken), axis=-1), form=np.array(masken[0].shape),
+                            zeichen=np.array(zeichen))
+    else:
+        img = rendere_text(text.replace("\\n", "\n"), schrift, rgb, groesse_px=900)
     img.save(pfad)
     return pfad
+
+
+def lade_glyphen(eingabe, w_px, h_px, box):
+    """Glyphmasken zum Text-PNG laden und genau wie das Bild skalieren und
+    beschneiden. Rückgabe: Liste bool-Masken im Raster des Motivs oder None."""
+    pfad = os.path.splitext(eingabe)[0] + "_glyphen.npz"
+    if not os.path.exists(pfad):
+        return None
+    from PIL import Image
+    d = np.load(pfad)
+    h, w = (int(v) for v in d["form"])
+    masken = np.unpackbits(d["masken"], axis=-1)[:, :, :w].astype(bool)
+    out = []
+    for m in masken:
+        im = Image.fromarray((m * 255).astype(np.uint8), "L").resize((w_px, h_px), Image.LANCZOS).crop(box)
+        out.append(np.asarray(im) > 127)
+    return out
 
 
 def text_hinweise(text, schrift_name, breite, hoehe, png, stoff=None, log=None):
@@ -189,8 +216,10 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
     log(f"Lade {os.path.basename(eingabe)}, Motiv {breite_mm:.1f} x {hoehe_mm:.1f} mm ...")
     img = lade_bild(eingabe, w_px, h_px, seite)
     rand = int(1.5 * PX)
-    img = img.crop((max(0, int(fx0 * w_px) - rand), max(0, int(fy0 * h_px) - rand),
-                    min(w_px, int(fx1 * w_px) + rand), min(h_px, int(fy1 * h_px) + rand)))
+    box = (max(0, int(fx0 * w_px) - rand), max(0, int(fy0 * h_px) - rand),
+           min(w_px, int(fx1 * w_px) + rand), min(h_px, int(fy1 * h_px) + rand))
+    img = img.crop(box)
+    glyphen = lade_glyphen(eingabe, w_px, h_px, box) if scharf else None
     rgb, alpha = als_array(img)
     vektor = ist_vektor(eingabe) or scharf
 
@@ -304,6 +333,12 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
     log(f"Vektordatei: {svg_pfad}")
     masken = D.masken_mit_ueberlappung(label, reihenfolge, PX, P.ueberlappung)
     polys = {c: G.maske_zu_polygonen(masken[c], PX) for c in reihenfolge}
+    if glyphen:
+        # Schreibschrift Buchstabe für Buchstabe: jedes Wort in seine Glyphen
+        # teilen (Übergänge überlappen leicht), jede Glyphe eigenes Objekt
+        gpolys = [G.maske_zu_polygonen(m.astype(np.uint8), PX) for m in glyphen]
+        polys = {c: D.teile_nach_glyphen(polys[c], gpolys) for c in reihenfolge}
+        log(f"Text Buchstabe für Buchstabe: {len(gpolys)} Glyphen")
     log("Digitalisiere ...")
     bloecke = D.digitalisiere(polys, reihenfolge, P, fuellwinkel)
     bloecke = [b for b in bloecke if b.objekte]

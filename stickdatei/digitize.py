@@ -128,6 +128,159 @@ def _stiche_abschnitt(sec, art, winkel, P: Parameter, rechts: bool, reihen_start
                                   reihen_start=reihen_start)
 
 
+def teile_nach_glyphen(polys, glyph_polys, min_mm2: float = 0.3):
+    """Teilt Wort-Flächen in Buchstaben: Fläche ∩ eigene Glyphe. An den
+    Verbindungen überlappen sich benachbarte Buchstaben (wie beim Digitalisieren
+    von Schreibschrift von Hand), die Vereinigung ergibt genau das Wort.
+    Reihenfolge: Buchstabenfolge des Textes."""
+    from shapely.ops import unary_union as _uu
+    glyphen = [_uu(g).buffer(0.08) for g in glyph_polys if g]
+    out = []
+    for poly in polys:
+        teile = []
+        for gp in glyphen:
+            if not gp.intersects(poly):
+                continue
+            t = poly.intersection(gp)
+            for q in G._polys(t):
+                if q.area >= min_mm2:
+                    teile.append(q)
+        if len(teile) <= 1:
+            out.append(poly)
+            continue
+        # Reste, die keine Glyphe deckt (Kantenglättung), dem Nachbarn geben
+        rest = poly.difference(_uu(teile))
+        for r in G._polys(rest):
+            if r.area < 0.02:
+                continue
+            j = min(range(len(teile)), key=lambda k: teile[k].distance(r))
+            teile[j] = max(G._polys(teile[j].union(r.buffer(0.01))), key=lambda q: q.area)
+        out.extend(teile)
+    return out
+
+
+_ausgang = [None]
+
+
+def _teilweg(mitte, s0, s1):
+    """Stück der Mittellinie zwischen den Bogenlängen s0 und s1 (auch rückwärts)."""
+    a = np.array(mitte, float)
+    d = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(a, axis=0).T))])
+    lo, hi = min(s0, s1), max(s0, s1)
+    t = np.concatenate([[lo], d[(d > lo) & (d < hi)], [hi]])
+    pts = [(float(np.interp(x, d, a[:, 0])), float(np.interp(x, d, a[:, 1]))) for x in t]
+    return pts if s0 <= s1 else pts[::-1]
+
+
+def _striche_laeufe(poly, saeulen, start, strich, P):
+    """Stickfolge der Strich-Säulen wie beim Digitalisieren von Hand
+    (Tiefensuche über die Striche): Der Mittellauf eines Strichs läuft als
+    Unterlage voraus; wo ein anderer Strich anschließt (T-Stoß, Knoten), wird
+    erst dieser komplett gestickt, dann geht es weiter. Der Satin kommt auf
+    dem Rückweg. So liegen alle Verbindungen unter noch folgendem Satin –
+    nie sichtbar oben auf einer fertigen Säule, ohne Sprung und Schnitt.
+    Wird ein Strich in der Mitte betreten, entstehen zwei Säulen, deren Stoß
+    der anschließende Strich überdeckt. Begonnen wird am Ausgang zum nächsten
+    Buchstaben, damit das Objekt dort endet."""
+    striche = [(list(z), [tuple(p) for p in mitte]) for z, mitte in saeulen]
+    n = len(striche)
+    linien = [LineString(m) if len(m) >= 2 else LineString([m[0], m[0]]) for _, m in striche]
+    laengen = [l.length for l in linien]
+    # Verknüpfungen: Strichende von j liegt auf (oder an) Strich i
+    links = {i: [] for i in range(n)}
+    nah = max(0.9, 1.6 * strich / 2 + 0.4)
+    for j in range(n):
+        for ende in (0, -1):
+            p = Point(striche[j][1][ende])
+            best = None
+            for i in range(n):
+                if i == j:
+                    continue
+                d = linien[i].distance(p)
+                if d < nah and (best is None or d < best[0]):
+                    best = (d, i)
+            if best is not None:
+                i = best[1]
+                s_i = linien[i].project(p)
+                s_j = 0.0 if ende == 0 else laengen[j]
+                links[i].append((s_i, j, s_j))
+                links[j].append((s_j, i, s_i))
+    besucht = [False] * n
+    laeufe = []
+    pos = [start]
+
+    def punkt(i, s_):
+        q = linien[i].interpolate(max(0.0, min(laengen[i], s_)))
+        return (q.x, q.y)
+
+    def lauf_zu(pts):
+        pts = [pos[0]] + list(pts)
+        pts = [p for k, p in enumerate(pts) if k == 0 or math.dist(p, pts[k - 1]) > 1e-6]
+        if len(pts) >= 2 and sum(math.dist(a, b) for a, b in zip(pts, pts[1:])) > 0.05:
+            laeufe.append(Lauf(G.geradstich(pts, 2.0), "unterlage"))
+        pos[0] = pts[-1]
+
+    def satin_teil(i, s_von, s_bis):
+        """Satin des Strichs i zwischen zwei Bogenlängen, von s_von nach s_bis."""
+        z = striche[i][0]
+        lo, hi = min(s_von, s_bis), max(s_von, s_bis)
+        if lo <= 0.05 and hi >= laengen[i] - 0.05:
+            teil = list(z)
+        else:
+            pr = [linien[i].project(Point(p)) for p in z]
+            idx = [k for k, v in enumerate(pr) if lo - 0.05 <= v <= hi + 0.05]
+            if len(idx) < 2:
+                return
+            teil = z[idx[0]:idx[-1] + 1]
+        a_ = punkt(i, s_von)
+        if math.dist(teil[-1], a_) < math.dist(teil[0], a_):
+            teil = teil[::-1]
+        laeufe.append(Lauf(list(teil), "satin"))
+        pos[0] = teil[-1]
+
+    def haelfte(i, s_e, s_far):
+        vor = s_far >= s_e
+        abzw = sorted([(s_, j, sj) for s_, j, sj in links[i] if (s_e - 1e-6 <= s_ <= s_far + 1e-6 if vor
+                                                                  else s_far - 1e-6 <= s_ <= s_e + 1e-6)],
+                      key=lambda t: t[0] if vor else -t[0])
+        s_cur = s_e
+        for s_, j, sj in abzw:
+            if besucht[j]:
+                continue
+            lauf_zu(_teilweg(striche[i][1], s_cur, s_))
+            s_cur = s_
+            lauf_zu([punkt(j, sj)])
+            besuche(j, sj)
+            lauf_zu([punkt(i, s_cur)])
+        lauf_zu(_teilweg(striche[i][1], s_cur, s_far))
+        satin_teil(i, s_far, s_e)
+
+    def besuche(i, s_e):
+        besucht[i] = True
+        L = laengen[i]
+        if s_e <= 0.4:
+            haelfte(i, 0.0, L)
+        elif s_e >= L - 0.4:
+            haelfte(i, L, 0.0)
+        else:
+            haelfte(i, s_e, 0.0)
+            haelfte(i, s_e, L)
+
+    ausgang = _ausgang[0]
+    while not all(besucht):
+        bezug = (ausgang if ausgang is not None else start) if not laeufe else pos[0]
+        offen = [i for i in range(n) if not besucht[i]]
+        i, e = min(((i, e) for i in offen for e in (0, -1)),
+                   key=lambda t: math.dist(bezug, striche[t[0]][1][t[1]]))
+        eintritt = striche[i][1][e]
+        gestickt = unary_union([G._saeulen_flaeche(l.punkte) for l in laeufe if l.art == "satin"]) if laeufe else None
+        weg = G.weg_innen(poly, pos[0], eintritt, gestickt=gestickt)
+        if weg:
+            lauf_zu(list(weg))
+        besuche(i, 0.0 if e == 0 else laengen[i])
+    return laeufe
+
+
 def _verbinden(von, nach, erlaubt, P: Parameter):
     """Verbindungsstiche innerhalb der erlaubten Fläche, sonst None (=Sprung)."""
     d = math.dist(von, nach)
@@ -194,8 +347,14 @@ def erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | None
     grenze = max(GRENZE_EINSTICHE, _max_dichte(obj)) + 3
     gueltig = lambda k: k is not None and k.laeufe and k.art != "fuell"
     # Satin-Netz zuerst (folgt jeder Spitze), Flicken nur wenn nötig
-    reihe = [lambda: netz, lambda: _flicken(netz, poly, P) if gueltig(netz) else None,
-             lambda: _flicken(obj, poly, P)]
+    if getattr(obj, "striche", False):
+        # Schreibschrift Strich für Strich (wie das saubere „D“): Restlücken
+        # an Kugelenden mit Flicken schließen, bevor auf das Netz gewechselt wird
+        reihe = [lambda: _flicken(obj, poly, P), lambda: netz,
+                 lambda: _flicken(netz, poly, P) if gueltig(netz) else None]
+    else:
+        reihe = [lambda: netz, lambda: _flicken(netz, poly, P) if gueltig(netz) else None,
+                 lambda: _flicken(obj, poly, P)]
     for erzeuge in reihe:
         k = erzeuge()
         if not gueltig(k):
@@ -272,8 +431,23 @@ def _flicken(obj, poly, P):
     if not stellen:
         return None
     stuecke = []
+    # Richtung der Flicken: wie die Stiche der nächstgelegenen Säule (quer
+    # zum Strich), damit sie sich in die Säule einfügen statt quer zu liegen
+    sprossen = []
+    if getattr(obj, "striche", False):
+        for l in obj.laeufe:
+            if l.art == "satin":
+                for a, b in zip(l.punkte, l.punkte[1:]):
+                    if math.dist(a, b) > 0.3:
+                        sprossen.append(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2,
+                                         math.degrees(math.atan2(b[1] - a[1], b[0] - a[0])) % 180))
     for f in stellen:
-        w, _ = G.bester_winkel(f, abstand=P.satin_abstand)
+        w = None
+        if sprossen:
+            c = f.centroid
+            sx, sy, w = min(sprossen, key=lambda t: (t[0] - c.x) ** 2 + (t[1] - c.y) ** 2)
+        if w is None:
+            w, _ = G.bester_winkel(f, abstand=P.satin_abstand)
         if w is None:
             continue
         for sec in G.abschnitte(G.reihen(f, w, P.satin_abstand), max_versatz=1.0):
@@ -286,18 +460,27 @@ def _flicken(obj, poly, P):
     laeufe = list(obj.laeufe)
     # Flicken vor die letzte Decklage setzen, damit diese die Übergänge deckt;
     # Verbindungen als Laufstich innerhalb der Form (kein Sprung, kein Schnitt)
-    idx = max((i for i, l in enumerate(laeufe) if l.art == "satin"), default=len(laeufe) - 1)
+    if getattr(obj, "striche", False):
+        # Strich-Säulen: Flicken zuerst sticken, darüber legen sich alle
+        # Säulen (keine Flickenstiche oben auf fertigem Satin)
+        idx = 0
+    else:
+        idx = max((i for i, l in enumerate(laeufe) if l.art == "satin"), default=len(laeufe) - 1)
     ziel = laeufe[idx].punkte[0]
     pos = laeufe[idx - 1].punkte[-1] if idx > 0 else ziel
+    if idx == 0:
+        # beim nächstgelegenen Flicken am Objektanfang beginnen
+        pos = min((p for sp in stuecke for p in (sp[0], sp[-1])), key=lambda p: math.dist(p, ziel))
+    gestickt = unary_union([G._saeulen_flaeche(l.punkte) for l in laeufe[:idx] if l.art == "satin"])
     kette = [pos]
     while stuecke:
         j = min(range(len(stuecke)), key=lambda k: min(math.dist(pos, stuecke[k][0]), math.dist(pos, stuecke[k][-1])))
         sp = stuecke.pop(j)
         if math.dist(pos, sp[-1]) < math.dist(pos, sp[0]):
             sp = sp[::-1]
-        kette += G.weg_innen(poly, pos, sp[0]) + list(sp[1:])
+        kette += G.weg_innen(poly, pos, sp[0], gestickt=gestickt) + list(sp[1:])
         pos = kette[-1]
-    kette += G.weg_innen(poly, pos, ziel)
+    kette += G.weg_innen(poly, pos, ziel, gestickt=gestickt)
     neu = copy.copy(obj)
     neu.laeufe = laeufe[:idx] + [Lauf(kette, "satin")] + laeufe[idx:]
     return neu
@@ -386,6 +569,18 @@ def _erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | Non
     schmal_bis, breit_bis = (1.6, 3.2) if P.text_satin else (P.schmal_satin_bis, 2.2)
     if not nur_fuell and strich < schmal_bis and breite < breit_bis:
         zug = min(P.zugausgleich_satin, 0.06 if strich < 1.0 else 0.12)
+        if P.text_satin and modus == "standard":
+            # Schreibschrift wie von Hand digitalisiert: Wort in einzelne Striche
+            # zerlegen (an Kreuzungen geradeaus weiter) und jeden Strich als
+            # eigene, einfache Satinsäule sticken – so sauber wie ein
+            # einzelner Buchstabe ohne Abzweigungen
+            saeulen = G.satin_striche_rand(poly, P.satin_abstand, zug, max(1.6, 2 * strich + 0.4), start_pt=start,
+                                           min_breite=P.min_satin, mit_mitte=True)
+            if saeulen:
+                obj = Objekt(poly, "satin", 0)
+                obj.laeufe = _striche_laeufe(poly, saeulen, start, strich, P)
+                obj.striche = True
+                return obj
         pts = G.satin_netz(poly, P.satin_abstand, zug, max(1.6, breite + 0.2), start_pt=start)
         if pts:
             if math.dist(start, pts[-1]) < math.dist(start, pts[0]):
@@ -553,6 +748,15 @@ def digitalisiere(polys_je_farbe: dict[int, list[Polygon]], reihenfolge: list[in
             i = min(range(len(polys)), key=lambda k: polys[k].distance(pt))
             poly = polys.pop(i)
             start = nearest_points(poly.exterior, pt)[0].coords[0]
+            # Ausgang: Übergang zum nächsten anschließenden Buchstaben
+            # (Schreibschrift), damit das Objekt dort endet und ohne Sprung
+            # und Schnitt weitergestickt werden kann
+            nachbarn = [q for q in polys if q.distance(poly) < 0.05]
+            _ausgang[0] = None
+            if nachbarn:
+                ueb = poly.intersection(nachbarn[0].buffer(0.05))
+                _ausgang[0] = (ueb.centroid.coords[0] if not ueb.is_empty
+                               else nearest_points(poly, nachbarn[0])[0].coords[0])
             obj = erzeuge_objekt(poly, P, start, fuellwinkel)
             if obj is None:
                 weggelassen.append(poly)

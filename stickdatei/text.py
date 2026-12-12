@@ -64,6 +64,27 @@ def _font(s: Schrift, groesse_px: int):
     return f
 
 
+def rendere_glyphen(text: str, schrift: Schrift, farbe=(0, 0, 0), groesse_px: int = 600,
+                    zeilenabstand: float = 1.15, ausrichtung: str = "center"):
+    """Wie rendere_text, zusätzlich mit einer Maske je Glyphe (für das
+    Digitalisieren Buchstabe für Buchstabe). Rückgabe (Bild, Masken, Zeichen)
+    oder None, wenn HarfBuzz/fontTools fehlen."""
+    try:
+        from .glyphen import setze_text
+        r = setze_text(os.path.join(ORDNER, schrift.datei), schrift.variante, text, groesse_px,
+                       zeilenabstand, ausrichtung)
+    except ImportError:
+        return None
+    if r is None:
+        return None
+    import numpy as np
+    gesamt, masken, zeichen = r
+    a = np.zeros(gesamt.shape + (4,), np.uint8)
+    a[..., :3] = farbe
+    a[..., 3] = gesamt * 255
+    return Image.fromarray(a, "RGBA"), masken, zeichen
+
+
 def rendere_text(text: str, schrift: Schrift, farbe=(0, 0, 0), groesse_px: int = 600,
                  zeilenabstand: float = 1.15, ausrichtung: str = "center") -> Image.Image:
     """Text (auch mehrzeilig mit \\n) als RGBA-Bild mit transparentem Hintergrund."""

@@ -3,7 +3,7 @@ name = "stickdatei"
 version = "0.1.0"
 description = "Bild (JPG/PNG/PDF/SVG/AI/EPS) in DST-Stickdatei mit Stickvorlage umwandeln"
 requires-python = ">=3.10"
-dependencies = ["pyembroidery>=1.5", "numpy", "opencv-python-headless", "scikit-image", "shapely>=2.0", "pymupdf", "pillow", "reportlab", "scipy"]
+dependencies = ["pyembroidery>=1.5", "numpy", "opencv-python-headless", "scikit-image", "shapely>=2.0", "pymupdf", "pillow", "reportlab", "scipy", "uharfbuzz", "fonttools"]
 
 [project.scripts]
 stickdatei = "stickdatei.cli:main"

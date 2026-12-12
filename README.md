@@ -87,6 +87,29 @@ Einstiche/mm². Fällt ein Objekt durch, wird nacheinander versucht:
 Was danach noch abweicht, steht als Warnung mit Position auf dem Produktionsblatt.
 Anlass: Im „D“ von „Karl Heinz Drews“ fehlte der Haken oben links.
 
+## Schreibschrift wie von Hand digitalisiert
+Anlass: Im zweiten Probestick war das einzeln stehende „D“ sauber, die
+verbundenen Buchstaben wirkten ausgefranst. Das „D“ ist eine einzige
+Satinsäule ohne Abzweigungen. Deshalb gilt jetzt für jeden Text:
+1. Der Text wird mit HarfBuzz gesetzt, jede Glyphe kommt einzeln aus der
+   Schriftdatei. Jeder Buchstabe ist ein eigenes Objekt; an den Übergängen
+   überlappen sich die Buchstaben leicht (Vereinigung = exakt das Wort).
+2. Jeder Buchstabe wird in Striche zerlegt (an Kreuzungen geradeaus weiter).
+   Spitze Zacken (z. B. Mitte des „w“) bleiben erhalten.
+3. Jeder Strich ist eine Satinsäule, deren Einstiche exakt auf der
+   Vektorkante liegen (Strahl quer zum Strich bis zur Kante, örtliche
+   Strichbreite statt Mittelwert). Freie Enden laufen bis in die Spitze.
+4. T-Stöße: der abzweigende Strich endet 0,3 mm im durchlaufenden.
+   Ecken und Schultern (r, n, z, Fuß des w): Gehrung, beide Säulen
+   stoßen an der Winkelhalbierenden aneinander statt zu fächern.
+5. Stickfolge je Buchstabe als Tiefensuche: Mittellauf als Unterlage
+   voraus, abzweigende Striche zuerst, Satin auf dem Rückweg. Verbindungen
+   liegen so immer unter späterem Satin, nie oben auf einer fertigen Säule.
+   Jeder Buchstabe endet am Übergang zum nächsten: kein Sprung, kein Schnitt.
+6. Restlücken (Kugelenden) werden mit Satin-Flicken zuerst gestickt, in
+   Stichrichtung der Nachbarsäule, und von den Säulen überdeckt.
+Tests: `python -m pytest tests` prüft diese Regeln an „Karl Heinz Drews“.
+
 ## Schutz gegen Fadenriss (Einstichnester)
 Nach einem Fadenriss im Probestick (Übergang „e“/„w“ in kleiner Schreibschrift)
 prüft das Programm zusätzlich, wie viele Einstiche auf 1 mm Durchmesser liegen.
