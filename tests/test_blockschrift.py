@@ -32,3 +32,22 @@ def test_innenraum_bleibt_offen():
     innen_oben = [p[1] for p in pts if 1.9 <= p[1] < 2.8]
     assert innen_unten and innen_oben
     assert min(innen_oben) - max(innen_unten) >= G.INNENRAUM_MIN - 0.05
+
+
+def test_maschenware_keine_langen_satinstiche():
+    import stickdatei.digitize as D
+    import stickdatei.stoffe as S
+    P = S.wende_an(D.Parameter(), S.finde_stoff("jersey"))
+    assert P.satin_max <= 4.0 and P.satin_kurve_max <= 4.0
+
+
+def test_spalt_zwischen_flaechen_bleibt_offen():
+    # Fensterkreuz: vier Felder mit 0,6 mm Abstand dürfen nicht zuwachsen
+    import stickdatei.digitize as D
+    import stickdatei.stoffe as S
+    P = S.wende_an(D.Parameter(), S.finde_stoff("jersey"))
+    felder = [box(0, 0, 4.8, 4.5), box(5.4, 0, 10.2, 4.5)]
+    bl = D.digitalisiere({0: felder}, [0], P)
+    links = [p[0] for o in bl[0].objekte for l in o.laeufe for p in l.punkte if p[0] < 5.1]
+    rechts = [p[0] for o in bl[0].objekte for l in o.laeufe for p in l.punkte if p[0] >= 5.1]
+    assert min(rechts) - max(links) >= 0.3

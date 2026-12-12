@@ -89,7 +89,16 @@ def wende_an(P, stoff: Stoff):
     # Zugausgleich, sonst sinkt sie ein und die Kanten wirken ausgefranst
     # (Probestick 3 auf Sweat: „nicht dicht genug“)
     P.maschenware = stoff.key in MASCHENWARE
+    if P.maschenware:
+        # Lange Satinstiche liegen auf Maschenware lose auf, ziehen Fäden und
+        # bleiben hängen (T-Shirt beim Tragen/Waschen): Satin nur bis 4 mm,
+        # breitere Flächen als Füllstich (Tatami)
+        P.satin_max = min(P.satin_max, SATIN_MAX_MASCHE)
+        P.satin_kurve_max = min(P.satin_kurve_max, SATIN_MAX_MASCHE)
     return P
+
+
+SATIN_MAX_MASCHE = 4.0
 
 
 MASCHENWARE = {"jersey", "pique", "sweat", "strick", "fleece"}

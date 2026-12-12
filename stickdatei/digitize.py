@@ -759,6 +759,7 @@ def digitalisiere(polys_je_farbe: dict[int, list[Polygon]], reihenfolge: list[in
         polys = list(polys_je_farbe.get(c, []))
         if not polys:
             continue
+        alle = list(polys)
         block = Farbblock(c)
         raster = G.Einstichraster(0.5)
         while polys:
@@ -775,7 +776,18 @@ def digitalisiere(polys_je_farbe: dict[int, list[Polygon]], reihenfolge: list[in
                 ueb = poly.intersection(nachbarn[0].buffer(0.05))
                 _ausgang[0] = (ueb.centroid.coords[0] if not ueb.is_empty
                                else nearest_points(poly, nachbarn[0])[0].coords[0])
-            obj = erzeuge_objekt(poly, P, start, fuellwinkel)
+            # Schmale Lücken zu Nachbarflächen derselben Farbe (Fensterkreuz,
+            # Buchstabenabstand) offen halten: Zugausgleich beider Seiten darf
+            # den Spalt nicht unter INNENRAUM_MIN zuziehen
+            P_obj = P
+            abst = [q.distance(poly) for q in alle if q is not poly]
+            abst = [a for a in abst if a >= 0.05]
+            if abst and min(abst) < G.INNENRAUM_MIN + 2 * P.zugausgleich_fuell:
+                rest = max(0.0, (min(abst) - G.INNENRAUM_MIN) / 2)
+                from dataclasses import replace as _rp
+                # nur Füllstich; Satin hält Innenräume selbst offen (Strahl-Prüfung)
+                P_obj = _rp(P, zugausgleich_fuell=min(P.zugausgleich_fuell, rest))
+            obj = erzeuge_objekt(poly, P_obj, start, fuellwinkel)
             if obj is None:
                 weggelassen.append(poly)
                 continue

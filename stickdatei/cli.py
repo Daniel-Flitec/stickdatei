@@ -193,6 +193,10 @@ def frage_groesse(eingabe, motiv_ratio):
         return b, h
 
 
+FUELL_ABSTAND_DUNKEL = 0.40
+SATIN_ABSTAND_DUNKEL = 0.38
+
+
 def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_farben=12,
                 garne=("madeira",), hintergrund_sticken=False, fuellwinkel=None,
                 dichte=None, ohne_unterlage=False, farben_hex=None, seite=0, log=print, stoff=None,
@@ -322,6 +326,13 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
         # Text: auch verbundene Schreibschrift als Satin quer zum Strich
         P.text_satin = True
     log(f"Stoff: {stoff.name} → Fülldichte {P.fuell_abstand} mm, Zugausgleich {P.zugausgleich_fuell}/{P.zugausgleich_satin} mm")
+    if stofffarbe and sum(farbe_aus_text(stofffarbe)) / 3 < 100:
+        # Dunkler Stoff: der Stoff darf zwischen den Reihen nicht durchscheinen
+        # (Weiß/Orange auf Schwarz). Füllreihen dichter, Satin dichter.
+        P.fuell_abstand = min(P.fuell_abstand, FUELL_ABSTAND_DUNKEL)
+        P.satin_abstand = min(P.satin_abstand, SATIN_ABSTAND_DUNKEL)
+        hinweise.append(f"Dunkler Stoff ({stofffarbe}): Füllreihen {P.fuell_abstand:.2f} mm und Satin "
+                        f"{P.satin_abstand:.2f} mm dichter, damit der Stoff nicht durchscheint.")
     if dichte:
         P.fuell_abstand = dichte
     P.unterlage = not ohne_unterlage

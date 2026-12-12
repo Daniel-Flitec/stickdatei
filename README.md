@@ -105,6 +105,13 @@ wird automatisch Strich für Strich als Satin gestickt, wie bei der Schreibschri
 4. Satinsäulen mit Unterlage beginnen die Decklage dort, wo die Unterlage
    endet – kein langer Verbindungsstich quer über den Stoff.
 
+5. Maschenware (T-Shirt, Sweat, Strick): Satin höchstens 4 mm breit, breitere
+   Flächen als Füllstich (lange Satinstiche ziehen Fäden).
+6. Dunkler Stoff (`--stofffarbe`): Füllreihen 0,40 mm, Satin 0,38 mm, damit der
+   Stoff nicht durchscheint (Weiß/Orange auf Schwarz).
+7. Schmale Lücken zwischen Flächen derselben Farbe (Fensterkreuz) bleiben offen:
+   der Zugausgleich der Füllung wird dort begrenzt.
+
 Tests: `tests/test_blockschrift.py`.
 
 ## Schreibschrift wie von Hand digitalisiert
