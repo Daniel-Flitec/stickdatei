@@ -193,7 +193,7 @@ def frage_groesse(eingabe, motiv_ratio):
         return b, h
 
 
-FUELL_ABSTAND_DUNKEL = 0.40
+FUELL_ABSTAND_DUNKEL = 0.36
 SATIN_ABSTAND_DUNKEL = 0.38
 
 

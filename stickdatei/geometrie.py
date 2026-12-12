@@ -1003,8 +1003,20 @@ def ausduennen(punkte, raster: Einstichraster, max_nachbarn: int = 7, max_stich:
         for p in punkte:
             raster.add(p)
         return list(punkte), 0
+    # Die eigenen letzten Einstiche (gleiche Säule, beide Seiten) zählen
+    # nicht: normaler Satin auf 1 mm breiter Säule hat von Natur aus ~6
+    # Einstiche im Umkreis 0,5 mm. Ein Nest entsteht nur, wenn ein ANDERER
+    # Durchgang (Kreuzung, Überlappung, Rückweg) an dieselbe Stelle sticht.
+    # Früher wurden schmale Säulen auf ganzer Länge ausgedünnt (Lücken bis
+    # 1 mm je Seite, Probestick „nicht dicht genug“).
+    warte = []
+
+    def merken(q):
+        warte.append(q)
+        if len(warte) > EIGENE_EINSTICHE:
+            raster.add(warte.pop(0))
     out = [punkte[0]]
-    raster.add(punkte[0])
+    merken(punkte[0])
     weg = 0
     for i in range(1, len(punkte) - 1):
         p = punkte[i]
@@ -1024,10 +1036,15 @@ def ausduennen(punkte, raster: Einstichraster, max_nachbarn: int = 7, max_stich:
             weg += 1
             continue
         out.append(p)
-        raster.add(p)
+        merken(p)
     out.append(punkte[-1])
-    raster.add(punkte[-1])
+    merken(punkte[-1])
+    for q in warte:
+        raster.add(q)
     return out, weg
+
+
+EIGENE_EINSTICHE = 8  # so viele zuletzt gesetzte Einstiche gelten als „eigene“ Säule
 
 
 def striche(poly: Polygon, px_pro_mm: float = 20.0, start_pt=None, ueberlapp_mm: float = 0.3):
@@ -1740,3 +1757,25 @@ def _auto_verl(poly, t, m, f, e):
         d_ = max(0.0, hit - 0.12) if hit else 0.0
         out.append(min(d_, ECKE_UEBERSTAND * m) if (e[seite] and not f[seite]) else d_)
     return tuple(out)
+
+
+def lange_stiche_teilen(punkte, max_len: float):
+    """Teilt Stiche länger als max_len in gleich lange Teile; die Teilungs-
+    punkte werden von Stich zu Stich versetzt (Ziegelmuster), damit keine
+    Lochreihe entsteht (Split-Satin)."""
+    if len(punkte) < 2 or max_len <= 0:
+        return list(punkte)
+    out = [punkte[0]]
+    k = 0
+    for a, b in zip(punkte, punkte[1:]):
+        d = math.dist(a, b)
+        if d > max_len:
+            n = int(math.ceil(d / max_len))
+            # drei versetzte Teilungslinien: Einstiche verteilen sich, kein Nest
+            versatz = (0.0, -0.16, 0.16)[k % 3] / n
+            for j in range(1, n):
+                t = j / n + versatz
+                out.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
+            k += 1
+        out.append(b)
+    return out

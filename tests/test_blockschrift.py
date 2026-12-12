@@ -38,7 +38,7 @@ def test_maschenware_keine_langen_satinstiche():
     import stickdatei.digitize as D
     import stickdatei.stoffe as S
     P = S.wende_an(D.Parameter(), S.finde_stoff("jersey"))
-    assert P.satin_max <= 4.0 and P.satin_kurve_max <= 4.0
+    assert P.satin_teilen_ab <= 4.0
 
 
 def test_spalt_zwischen_flaechen_bleibt_offen():

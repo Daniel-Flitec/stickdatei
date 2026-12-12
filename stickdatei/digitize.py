@@ -14,6 +14,10 @@ from shapely.ops import nearest_points, unary_union
 from . import geometrie as G
 
 
+STRICH_SATIN_BIS = 4.8  # mm Strichbreite: bis hier Satin je Strich (darüber Füllstich)
+BUCHSTABE_MAX_MM = 25.0  # breite Striche je Strich nur bei buchstabengroßen Formen (Diagonale)
+
+
 @dataclass
 class Parameter:
     fuell_abstand: float = 0.42      # mm zwischen Füllstichreihen
@@ -39,6 +43,7 @@ class Parameter:
     maschenware: bool = False
     text_satin_abstand_masche: float = 0.36  # Satin-Abstand je Kante für Schrift auf Maschenware
     text_zug_masche: float = 0.20            # Zugausgleich je Seite für Schrift auf Maschenware
+    satin_teilen_ab: float = 7.0     # längere Satinstiche werden geteilt (Auto-Split)
     striche_auto: bool = True        # kleine Schrift/schmale Formen in Bildern Strich für Strich als Satin
     text_satin: bool = False         # experimentell: Satin-Netz auch für breitere Schreibschrift (erzeugt dort Stichnester, daher aus)
     max_einstiche_r05: int = 5       # höchstens so viele Einstiche im Umkreis 0,5 mm (ca. 9 je mm²)
@@ -570,13 +575,19 @@ def _erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | Non
     # Text-Modus und kleine Block-/Fettschrift in Bildern (Striche bis 2,6 mm,
     # z. B. fettes „H“ mit 2,2 mm Schenkeln bei 6 mm Versalhöhe)
     je_strich = P.text_satin or P.striche_auto
-    schmal_bis, breit_bis = (2.6, 3.4) if je_strich else (P.schmal_satin_bis, 2.2)
+    # Profi-Praxis (Referenz Flitec_90.PES): auch große, fette Buchstaben
+    # werden als Satinsäulen gestickt, nicht als Füllstich – mehr Faden je
+    # mm², geschlossene Fläche, Glanz. Zu lange Stiche werden danach geteilt.
+    schmal_bis, breit_bis = (STRICH_SATIN_BIS, STRICH_SATIN_BIS + 1.0) if je_strich else (P.schmal_satin_bis, 2.2)
     if not nur_fuell and strich < schmal_bis and breite < breit_bis:
         zug = min(P.zugausgleich_satin, 0.06 if strich < 1.0 else 0.12)
         dichte_text = P.satin_abstand
         if je_strich and P.maschenware:
             zug = min(P.zugausgleich_satin, P.text_zug_masche if strich >= 1.0 else 0.1)
             dichte_text = min(P.satin_abstand, P.text_satin_abstand_masche)
+        if je_strich and strich >= 2.6:
+            # breite Säulen brauchen den vollen Zugausgleich des Stoffs
+            zug = P.zugausgleich_satin
         if je_strich and modus == "standard":
             # Schreibschrift wie von Hand digitalisiert: Wort in einzelne Striche
             # zerlegen (an Kreuzungen geradeaus weiter) und jeden Strich als
@@ -584,12 +595,27 @@ def _erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | Non
             # einzelner Buchstabe ohne Abzweigungen
             saeulen = G.satin_striche_rand(poly, dichte_text, zug, max(1.6, 2 * strich + 0.4), start_pt=start,
                                            min_breite=P.min_satin, mit_mitte=True)
+            breit_strich = strich >= 2.6
+            diag_b = math.dist(poly.bounds[:2], poly.bounds[2:])
+            if saeulen and breit_strich and diag_b > BUCHSTABE_MAX_MM:
+                saeulen = None  # großer Bogen/Schwung (kein Buchstabe): Satin entlang der Mittellinie
+            if saeulen and breit_strich and poly.area < 3.0 * strich * strich:
+                saeulen = None  # gedrungene Fläche (Fensterfeld, Punkt): kein Strich, Satin mit festem Winkel
             if saeulen:
                 obj = Objekt(poly, "satin", 0)
                 obj.laeufe = _striche_laeufe(poly, saeulen, start, strich, P)
                 obj.striche = True
-                return obj
-        pts = G.satin_netz(poly, P.satin_abstand, zug, max(1.6, breite + 0.2), start_pt=start)
+                if breit_strich:
+                    # breite Säulen nur, wenn sie die Vorlage ohne Nachbesserung
+                    # sauber decken (sonst Fächer an Innenräumen wie beim „e“):
+                    # dann lieber Satin mit festem Winkel oder Füllstich
+                    ok_b, _ = _form_ok(obj, poly, P)
+                    if not ok_b or _max_dichte(obj) > GRENZE_EINSTICHE:
+                        obj = None
+                if obj is not None:
+                    return obj
+        pts = None if (je_strich and strich >= 2.6) else \
+            G.satin_netz(poly, P.satin_abstand, zug, max(1.6, breite + 0.2), start_pt=start)
         if pts:
             if math.dist(start, pts[-1]) < math.dist(start, pts[0]):
                 pass  # Reihenfolge der Äste bleibt; Start ist der erste Ast
@@ -792,6 +818,10 @@ def digitalisiere(polys_je_farbe: dict[int, list[Polygon]], reihenfolge: list[in
                 weggelassen.append(poly)
                 continue
             if obj.laeufe:
+                # zu lange Stiche teilen (Auto-Split wie Wilcom/BERNINA):
+                # bleiben auf Maschenware nicht hängen, Satin-Optik bleibt
+                for l in obj.laeufe:
+                    l.punkte = G.lange_stiche_teilen(l.punkte, P.satin_teilen_ab)
                 # Einstichnester (Kreuzungen, Innenkurven, Übergänge zwischen
                 # Buchstaben) ausdünnen, auch über Objektgrenzen hinweg
                 vorher = [list(l.punkte) for l in obj.laeufe]

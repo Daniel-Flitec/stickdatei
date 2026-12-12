@@ -105,12 +105,25 @@ wird automatisch Strich für Strich als Satin gestickt, wie bei der Schreibschri
 4. Satinsäulen mit Unterlage beginnen die Decklage dort, wo die Unterlage
    endet – kein langer Verbindungsstich quer über den Stoff.
 
-5. Maschenware (T-Shirt, Sweat, Strick): Satin höchstens 4 mm breit, breitere
-   Flächen als Füllstich (lange Satinstiche ziehen Fäden).
-6. Dunkler Stoff (`--stofffarbe`): Füllreihen 0,40 mm, Satin 0,38 mm, damit der
+5. Maschenware (T-Shirt, Sweat, Strick): Satinstiche über 4 mm werden geteilt
+   (lange Satinstiche ziehen Fäden).
+6. Dunkler Stoff (`--stofffarbe`): Füllreihen 0,36 mm, Satin 0,38 mm, damit der
    Stoff nicht durchscheint (Weiß/Orange auf Schwarz).
 7. Schmale Lücken zwischen Flächen derselben Farbe (Fensterkreuz) bleiben offen:
    der Zugausgleich der Füllung wird dort begrenzt.
+
+8. Große, fette Buchstaben (Striche bis 4,8 mm, Form bis 25 mm Diagonale) werden
+   wie in der Profi-Datei als Satin je Strich gestickt, nicht als Füllstich –
+   aber nur, wenn die Säulen die Vorlage ohne Nachbesserung decken (sonst
+   Füllstich, z. B. „e“ mit kleinem Innenraum). Gedrungene Flächen
+   (Fensterfelder) bekommen Satin mit festem Winkel.
+9. Auto-Split: Satinstiche über 7 mm (Maschenware: 4 mm) werden geteilt, die
+   Teilungspunkte auf drei versetzten Linien (keine Lochreihe, kein Nest).
+10. Nest-Ausdünnung zählt nur fremde Einstiche (Kreuzung, Überlappung), nicht
+   die eigene Säule – sonst bekamen schmale Säulen Lücken.
+11. Dunkler Stoff: Füllreihen 0,36 mm.
+Richtwert Profi-Datei Flitec_90.PES: ~7,5 mm Faden je mm², Satin-Abstand je
+Seite 0,36–0,40 mm.
 
 Tests: `tests/test_blockschrift.py`.
 

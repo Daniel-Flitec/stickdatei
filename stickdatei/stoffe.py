@@ -91,10 +91,9 @@ def wende_an(P, stoff: Stoff):
     P.maschenware = stoff.key in MASCHENWARE
     if P.maschenware:
         # Lange Satinstiche liegen auf Maschenware lose auf, ziehen Fäden und
-        # bleiben hängen (T-Shirt beim Tragen/Waschen): Satin nur bis 4 mm,
-        # breitere Flächen als Füllstich (Tatami)
-        P.satin_max = min(P.satin_max, SATIN_MAX_MASCHE)
-        P.satin_kurve_max = min(P.satin_kurve_max, SATIN_MAX_MASCHE)
+        # bleiben hängen (T-Shirt beim Tragen/Waschen): Satinstiche über 4 mm
+        # werden geteilt (Split-Satin), die Säule bleibt Satin wie beim Profi
+        P.satin_teilen_ab = min(P.satin_teilen_ab, SATIN_MAX_MASCHE)
     return P
 
 
