@@ -85,4 +85,11 @@ def wende_an(P, stoff: Stoff):
     P.unterlage_abstand = stoff.unterlage_abstand
     P.gitter_unterlage = stoff.gitter
     P.min_satin = stoff.min_satin
+    # Maschenware (Flor, gibt nach): Schrift-Satin dichter und mit mehr
+    # Zugausgleich, sonst sinkt sie ein und die Kanten wirken ausgefranst
+    # (Probestick 3 auf Sweat: „nicht dicht genug“)
+    P.maschenware = stoff.key in MASCHENWARE
     return P
+
+
+MASCHENWARE = {"jersey", "pique", "sweat", "strick", "fleece"}

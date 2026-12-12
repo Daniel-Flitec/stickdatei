@@ -227,3 +227,32 @@ def abgleich_bild(pfad, polys_je_farbe, pat, mitte, px_pro_mm: float = 25.0):
         vor = q if c in (pe.STITCH, pe.JUMP) else None
     cv2.imwrite(pfad, img)
     return pfad
+
+
+def nester_begrenzen(pat, grenze: int = 8, r: float = 0.5, max_stich: float = 4.0):
+    """Letzte Sicherung gegen Fadenriss: Einstiche, die ein Nest über die
+    Grenze heben (meist an Buchstaben-Übergängen, wo Ende und Anfang zweier
+    Objekte zusammenfallen), werden weggelassen, sofern der verbleibende
+    Stich nicht länger als max_stich wird. Gibt die Zahl entfernter Stiche
+    zurück."""
+    from .geometrie import Einstichraster
+    st = pat.stitches
+    raster = Einstichraster(r)
+    neu, weg = [], 0
+    for k, (x, y, c) in enumerate(st):
+        cc = c & pe.COMMAND_MASK
+        if cc == pe.COLOR_CHANGE:
+            raster = Einstichraster(r)
+        if cc == pe.STITCH:
+            p = (x / 10.0, y / 10.0)
+            if raster.anzahl(p) + 1 > grenze and neu and (neu[-1][2] & pe.COMMAND_MASK) == pe.STITCH \
+                    and k + 1 < len(st) and (st[k + 1][2] & pe.COMMAND_MASK) == pe.STITCH:
+                vx, vy = neu[-1][0] / 10.0, neu[-1][1] / 10.0
+                nx, ny = st[k + 1][0] / 10.0, st[k + 1][1] / 10.0
+                if math.dist((vx, vy), (nx, ny)) <= max_stich:
+                    weg += 1
+                    continue
+            raster.add(p)
+        neu.append([x, y, c])
+    pat.stitches = neu
+    return weg

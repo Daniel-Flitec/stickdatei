@@ -108,6 +108,13 @@ Satinsäule ohne Abzweigungen. Deshalb gilt jetzt für jeden Text:
    Jeder Buchstabe endet am Übergang zum nächsten: kein Sprung, kein Schnitt.
 6. Restlücken (Kugelenden) werden mit Satin-Flicken zuerst gestickt, in
    Stichrichtung der Nachbarsäule, und von den Säulen überdeckt.
+7. Dichte an der Kante (Probestick 3: „nicht dicht genug“): Einstiche werden
+   nach der Außenkante getaktet, nicht nach der Mittellinie. In Kurven bleibt
+   die Außenkante geschlossen, innen entlasten kurze Stiche. Auf Maschenware
+   (Jersey, Piqué, Sweat, Strick, Fleece) Schrift-Satin 0,36 mm und
+   Zugausgleich 0,2 mm je Seite.
+8. Nest-Sicherung zum Schluss: kein Punkt mit mehr als 8 Einstichen auf 1 mm Ø,
+   auch an Buchstaben-Übergängen.
 Tests: `python -m pytest tests` prüft diese Regeln an „Karl Heinz Drews“.
 
 ## Schutz gegen Fadenriss (Einstichnester)

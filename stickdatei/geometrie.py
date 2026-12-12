@@ -1343,10 +1343,17 @@ def saeule_am_rand(poly: Polygon, weg, rad_typ, dichte, zug, r_max, frei, ecke=(
     else:
         vor = verl(0.0, -1, frei[0] or ecke[0], ecke[0] and not frei[0])
         nach = verl(L, 1, frei[1] or ecke[1], ecke[1] and not frei[1])
-    schritt = dichte / 2
-    n = max(2, int(round((L + vor + nach) / schritt)))
+    # Dichte an der Außenkante halten: Einstiche je Seite werden gesetzt, sobald
+    # sie auf IHRER Kante den Abstand „dichte“ erreicht haben. Auf geraden
+    # Stücken ergibt das den normalen Satin, in Kurven bleibt die Außenseite
+    # geschlossen (sonst klafft sie auf und die Kante wirkt ausgefranst);
+    # die Innenseite wird von kurze_stiche entlastet.
+    fein = max(0.015, dichte / 16)
+    n = max(2, int(round((L + vor + nach) / fein)))
     t0, t1 = tangente(0.0), tangente(L)
     out = []
+    letzte = {1: None, -1: None}
+    seite_jetzt = 1
     for i in range(n + 1):
         s_ = -vor + (L + vor + nach) * i / n
         sc = min(max(s_, 0.0), L)
@@ -1371,26 +1378,42 @@ def saeule_am_rand(poly: Polygon, weg, rad_typ, dichte, zug, r_max, frei, ecke=(
             nrm = nrm * (1 - w_) + gv * w_
             nrm = nrm / (np.hypot(*nrm) or 1.0)
             g_lim = grenze * (1 + 1.5 * w_)
-        seite = 1 if i % 2 == 0 else -1
-        v = nrm * seite
-        # Reichweite nach der örtlichen Strichbreite (Schreibschriften haben
-        # dicke Ab- und dünne Aufstriche), nicht nach dem Mittelwert
-        r_loc = rand.distance(Point(tuple(c))) if poly.contains(Point(tuple(c))) else rad_typ
-        lim = max(g_lim, min(r_max, 1.35 * r_loc + 0.15) * (g_lim / grenze))
-        r = _strahl(rand, tuple(c), tuple(v), lim)
-        if r is None:
-            # Kreuzung: kein Rand in Reichweite → örtliche bzw. typische Strichbreite
-            r = min(max(rad_typ, r_loc), lim)
-        aussen = s_ < 0 or s_ > L
-        if aussen and r < 0.08:
+        def kante(seite):
+            v = nrm * seite
+            # Reichweite nach der örtlichen Strichbreite (Schreibschriften haben
+            # dicke Ab- und dünne Aufstriche), nicht nach dem Mittelwert
+            r_loc = rand.distance(Point(tuple(c))) if poly.contains(Point(tuple(c))) else rad_typ
+            lim = max(g_lim, min(r_max, 1.35 * r_loc + 0.15) * (g_lim / grenze))
+            r = _strahl(rand, tuple(c), tuple(v), lim)
+            if r is None:
+                # Kreuzung: kein Rand in Reichweite → örtliche bzw. typische Strichbreite
+                r = min(max(rad_typ, r_loc), lim)
+            aussen = s_ < 0 or s_ > L
+            if aussen and r < 0.08:
+                return None
+            if aussen:
+                r = min(r, rad_typ)  # über das Strichende hinaus nie breiter als der Strich
+            halb = r + zug
+            if not aussen:
+                # Mindestbreite: schmale Säulen sinken sonst in Maschenware ein
+                halb = max(halb, min_breite / 2)
+            return tuple(c + v * halb)
+
+        seite = seite_jetzt
+        q = kante(seite)
+        if q is None:
             continue
-        if aussen:
-            r = min(r, rad_typ)  # über das Strichende hinaus nie breiter als der Strich
-        halb = r + zug
-        if not aussen:
-            # Mindestbreite: schmale Säulen sinken sonst in Maschenware ein
-            halb = max(halb, min_breite / 2)
-        out.append(tuple(c + v * halb))
+        lq, lg = letzte[seite], letzte[-seite]
+        if lq is not None and i < n:
+            # weiter erst, wenn eine der beiden Kanten den Abstand erreicht
+            # hat – in Kurven gibt die Außenkante den Takt vor
+            qg = kante(-seite) if lg is not None else None
+            # versetzt: die Gegenkante ist eine halbe Teilung weiter
+            if math.dist(lq, q) < dichte and (qg is None or math.dist(lg, qg) < dichte / 2):
+                continue
+        out.append(q)
+        letzte[seite] = q
+        seite_jetzt = -seite
     return kurze_stiche(out)
 
 

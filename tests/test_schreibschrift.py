@@ -79,3 +79,26 @@ def test_karl_heinz_drews_nester_und_schnitte(karl):
 def test_abgleichbild_wird_erzeugt(karl):
     aus, _ = karl
     assert os.path.exists(os.path.join(aus, "Karl_Heinz_Drews_abgleich_vorlage.png"))
+
+
+def test_saeulen_decken_ohne_flicken(karl):
+    """Kanten-getaktete Satinsäulen decken jeden Buchstaben selbst ab
+    (Probestick 3: „nicht dicht genug“ – Außenkante klaffte in Kurven)."""
+    _, log = karl
+    form = next(z for z in log if z.startswith("Formprüfung"))
+    nachgebessert = int(form.split(",")[1].split()[0])
+    assert nachgebessert <= 2
+
+
+def test_aussenkante_dicht():
+    """In Kurven bestimmt die Außenkante den Takt: dort höchstens der
+    eingestellte Satin-Abstand (sonst klafft die Kante auf und franst aus)."""
+    import math
+    from shapely.geometry import Point, box
+    ring = Point(0, 0).buffer(3.0, 256).difference(Point(0, 0).buffer(1.6, 256))
+    bogen = ring.intersection(box(-4, 0, 4, 4))
+    mitte = [(2.3 * math.cos(t), 2.3 * math.sin(t)) for t in np.linspace(0.05, math.pi - 0.05, 200)]
+    z = G.saeule_am_rand(bogen, mitte, 0.7, 0.36, 0.0, 1.6, (False, False))
+    aussen = [p for p in z if math.hypot(*p) > 2.9]
+    abst = [math.dist(a, b) for a, b in zip(aussen, aussen[1:])]
+    assert max(abst) <= 0.36 * 1.15

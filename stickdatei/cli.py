@@ -374,6 +374,21 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
     folge = [b.farbe_index for b in bloecke]
     assert len(folge) == len(set(folge)), "Farbe kommt mehrfach vor"
     pat, st = baue_muster(bloecke, threads, P)
+    from .export import nester_begrenzen
+    entfernt = nester_begrenzen(pat, GRENZE_NEST, max_stich=min(P.satin_max, 4.0))
+    if entfernt:
+        st.stiche -= entfernt
+        je, n_ = [], 0
+        for _, _, c in pat.stitches:
+            c &= pe.COMMAND_MASK
+            if c == pe.COLOR_CHANGE:
+                je.append(n_); n_ = 0
+            elif c == pe.STITCH:
+                n_ += 1
+        je.append(n_)
+        if len(je) == len(st.stiche_je_block):
+            st.stiche_je_block = je
+        log(f"Nest-Sicherung: {entfernt} Einstiche an Übergängen weggelassen (Grenze {GRENZE_NEST} je 1 mm Ø)")
 
     dst_pfad = os.path.join(ausgabe_dir, name + ".dst")
     schreibe_dst(pat, dst_pfad, name.upper())

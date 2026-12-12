@@ -36,6 +36,9 @@ class Parameter:
     sprung_trim_ab: float = 3.0      # Sprünge länger als das -> Fadenschnitt (Wilcom/BERNINA: < 3 mm meist unsichtbar)
     verbinde_max: float = 12.0       # bis zu dieser Länge innerhalb der Fläche laufen statt springen
     min_stich: float = 0.25
+    maschenware: bool = False
+    text_satin_abstand_masche: float = 0.36  # Satin-Abstand je Kante für Schrift auf Maschenware
+    text_zug_masche: float = 0.20            # Zugausgleich je Seite für Schrift auf Maschenware
     text_satin: bool = False         # experimentell: Satin-Netz auch für breitere Schreibschrift (erzeugt dort Stichnester, daher aus)
     max_einstiche_r05: int = 5       # höchstens so viele Einstiche im Umkreis 0,5 mm (ca. 9 je mm²)
 
@@ -188,19 +191,15 @@ def _striche_laeufe(poly, saeulen, start, strich, P):
     laengen = [l.length for l in linien]
     # Verknüpfungen: Strichende von j liegt auf (oder an) Strich i
     links = {i: [] for i in range(n)}
-    nah = max(0.9, 1.6 * strich / 2 + 0.4)
+    nah = max(1.0, 1.3 * strich + 0.4)  # auch zurückgenommene T-Stöße (Kante + 0,3 mm) gelten als verbunden
     for j in range(n):
         for ende in (0, -1):
             p = Point(striche[j][1][ende])
-            best = None
+            # mit allen Strichen in Reichweite verbinden (an Knoten treffen
+            # sich oft mehrere, z. B. beide Arme und der Stamm des „K“)
             for i in range(n):
-                if i == j:
+                if i == j or linien[i].distance(p) >= nah:
                     continue
-                d = linien[i].distance(p)
-                if d < nah and (best is None or d < best[0]):
-                    best = (d, i)
-            if best is not None:
-                i = best[1]
                 s_i = linien[i].project(p)
                 s_j = 0.0 if ende == 0 else laengen[j]
                 links[i].append((s_i, j, s_j))
@@ -569,12 +568,16 @@ def _erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | Non
     schmal_bis, breit_bis = (1.6, 3.2) if P.text_satin else (P.schmal_satin_bis, 2.2)
     if not nur_fuell and strich < schmal_bis and breite < breit_bis:
         zug = min(P.zugausgleich_satin, 0.06 if strich < 1.0 else 0.12)
+        dichte_text = P.satin_abstand
+        if P.text_satin and P.maschenware:
+            zug = min(P.zugausgleich_satin, P.text_zug_masche if strich >= 1.0 else 0.1)
+            dichte_text = min(P.satin_abstand, P.text_satin_abstand_masche)
         if P.text_satin and modus == "standard":
             # Schreibschrift wie von Hand digitalisiert: Wort in einzelne Striche
             # zerlegen (an Kreuzungen geradeaus weiter) und jeden Strich als
             # eigene, einfache Satinsäule sticken – so sauber wie ein
             # einzelner Buchstabe ohne Abzweigungen
-            saeulen = G.satin_striche_rand(poly, P.satin_abstand, zug, max(1.6, 2 * strich + 0.4), start_pt=start,
+            saeulen = G.satin_striche_rand(poly, dichte_text, zug, max(1.6, 2 * strich + 0.4), start_pt=start,
                                            min_breite=P.min_satin, mit_mitte=True)
             if saeulen:
                 obj = Objekt(poly, "satin", 0)
