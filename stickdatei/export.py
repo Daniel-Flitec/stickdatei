@@ -31,7 +31,7 @@ def _vernaehen(p, q, laenge=0.6):
         return [p]
     ux, uy = (q[0] - p[0]) / d, (q[1] - p[1]) / d
     a = (p[0] + ux * laenge, p[1] + uy * laenge)
-    return [p, a, p, a, p]
+    return [p, a, p]  # 2 Verriegelungsstiche (mehr erzeugt Einstichnester an Säulenenden)
 
 
 def _filter_kurze(pts, min_stich):
@@ -146,4 +146,23 @@ def dichte_pruefung(pat, zelle_mm=1.0):
     return float(anz.max()), float((anz > GRENZE_EINSTICHE).mean())
 
 
+GRENZE_NEST = 8  # Einstiche im Umkreis 0,5 mm (1 mm Durchmesser); darüber Fadenriss-Gefahr
 GRENZE_EINSTICHE = 16  # mehr Einstiche je mm² -> Risiko Fadenriss / Stoffschaden
+
+
+def nester_pruefung(pat, r=0.5):
+    """Größtes Einstichnest: höchste Zahl an Einstichen im Umkreis r (mm),
+    je Farbblock gezählt. Solche Nester auf 1–2 mm sind laut Praxis die
+    häufigste Ursache für Fadenriss."""
+    from .geometrie import Einstichraster
+    m = 0
+    raster = Einstichraster(r)
+    for x, y, c in pat.stitches:
+        c &= pe.COMMAND_MASK
+        if c == pe.COLOR_CHANGE:
+            raster = Einstichraster(r)
+        elif c == pe.STITCH:
+            p = (x / 10.0, y / 10.0)
+            m = max(m, raster.anzahl(p) + 1)
+            raster.add(p)
+    return m

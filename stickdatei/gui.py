@@ -188,7 +188,10 @@ def main():
         if not bh:
             return
         stoff = list(S.STOFFE.values())[stoff_namen.index(stoff_var.get())]
-        hinw = text_hinweise(t, schrift_key, bh[0], None, png)
+        hinw = text_hinweise(t, schrift_key, bh[0], None, png, stoff)
+        for x in hinw:
+            if x.startswith("Achtung: Kleinbuchstaben") and not messagebox.askyesno("Stickdatei", x + "\n\nTrotzdem in dieser Größe erzeugen?"):
+                return
 
         def arbeit():
             try:

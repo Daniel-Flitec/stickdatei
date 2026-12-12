@@ -814,11 +814,14 @@ def weg_innen(poly: Polygon, a, b, px_pro_mm: float = 10.0, stich: float = 1.5):
     """Kürzester Laufstich-Weg von a nach b, der innerhalb der Form bleibt
     (für Verbindungen unter der Decklage statt Sprung + Fadenschnitt)."""
     from shapely.geometry import LineString
-    if LineString([a, b]).within(poly.buffer(0.05)):
+    if LineString([a, b]).within(poly.buffer(-0.2)):
         return geradstich([a, b], stich)[1:]
     from skimage.graph import MCP_Geometric
+    # Kosten: Innenbereich (0,25 mm vom Rand) billig, Randsaum teuer,
+    # außerhalb verboten -> der Laufstich bleibt unter der Decklage
     img, (ox, oy) = _maske(poly.buffer(0.1), px_pro_mm)
-    kosten = np.where(img > 0, 1.0, 1e6)
+    dt = cv2.distanceTransform(img, cv2.DIST_L2, 3) / px_pro_mm
+    kosten = np.where(img > 0, np.where(dt >= 0.35, 1.0, 20.0), 1e6)
 
     def zu_px(p):
         r = int(round((p[1] - oy + 0.1) * px_pro_mm + 3)); c = int(round((p[0] - ox + 0.1) * px_pro_mm + 3))
@@ -831,3 +834,63 @@ def weg_innen(poly: Polygon, a, b, px_pro_mm: float = 10.0, stich: float = 1.5):
     pts = [a] + pts[1:-1] + [b]
     lin = LineString(pts).simplify(0.1)
     return geradstich(list(lin.coords), stich)[1:]
+
+
+class Einstichraster:
+    """Merkt sich die schon gesetzten Einstiche (Raster-Hash) und sagt, wie
+    viele davon im Umkreis r liegen."""
+
+    def __init__(self, r: float = 0.5):
+        self.r = r
+        self.zellen = {}
+
+    def _z(self, p):
+        return (int(math.floor(p[0] / self.r)), int(math.floor(p[1] / self.r)))
+
+    def anzahl(self, p):
+        zx, zy = self._z(p)
+        n = 0
+        r2 = self.r * self.r
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for q in self.zellen.get((zx + dx, zy + dy), ()):
+                    if (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 <= r2:
+                        n += 1
+        return n
+
+    def add(self, p):
+        self.zellen.setdefault(self._z(p), []).append(p)
+
+
+def ausduennen(punkte, raster: Einstichraster, max_nachbarn: int = 7, max_stich: float = 7.0, form=None):
+    """Entfernt Einstiche in Stichhäufungen (Kreuzungen von Satinsäulen,
+    Innenkurven): liegen im Umkreis r schon max_nachbarn Einstiche, wird der
+    Punkt ausgelassen, solange der entstehende Stich nicht zu lang wird.
+    Profi-Praxis: dichte Einstichnester auf ca. 2 mm sind die häufigste
+    Ursache für Fadenriss und Knoten. Rückgabe: (neue Punkte, entfernt)."""
+    if len(punkte) < 3:
+        for p in punkte:
+            raster.add(p)
+        return list(punkte), 0
+    out = [punkte[0]]
+    raster.add(punkte[0])
+    weg = 0
+    for i in range(1, len(punkte) - 1):
+        p = punkte[i]
+        neu_len = math.dist(out[-1], punkte[i + 1])
+        # nur auslassen, wenn der neue Stich nicht länger wird als der längere
+        # der beiden bisherigen (Satin-Zickzack: gleiche Seite -> kurz);
+        # Laufstiche und Sehnen über Freiflächen bleiben unberührt
+        kurz = neu_len <= 1.02 * max(math.dist(out[-1], p), math.dist(p, punkte[i + 1]))
+        # Laufstiche (Rückwege über schon gestickte Säulen): bis 3 mm
+        # zusammenfassen, solange der Stich innerhalb der Form bleibt
+        lauf_ok = (not kurz and form is not None and neu_len <= 3.0
+                   and form.contains(LineString([out[-1], punkte[i + 1]])))
+        if raster.anzahl(p) >= max_nachbarn and neu_len <= max_stich and (kurz or lauf_ok):
+            weg += 1
+            continue
+        out.append(p)
+        raster.add(p)
+    out.append(punkte[-1])
+    raster.add(punkte[-1])
+    return out, weg

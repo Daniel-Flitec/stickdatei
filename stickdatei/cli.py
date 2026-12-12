@@ -13,7 +13,7 @@ from PIL import Image
 from . import colors as C
 from . import digitize as D
 from . import geometrie as G
-from .export import GRENZE_EINSTICHE, baue_muster, dichte_pruefung, schreibe_dst
+from .export import GRENZE_EINSTICHE, GRENZE_NEST, baue_muster, dichte_pruefung, nester_pruefung, schreibe_dst
 from .loader import als_array, ist_vektor, lade_bild, seitenverhaeltnis
 from .vorlage import erstelle_vorlage
 from .vorschau import rendere
@@ -82,8 +82,12 @@ def text_zu_bild(text, schrift_name, textfarbe, ausgabe):
     return pfad
 
 
-def text_hinweise(text, schrift_name, breite, hoehe, png):
-    from .text import finde_schrift
+def text_hinweise(text, schrift_name, breite, hoehe, png, stoff=None, log=None):
+    """Prüft die Schriftgröße gegen Profi-Richtwerte und gibt Hinweise zurück.
+    Richtwerte: Kleinbuchstaben mind. 6,2 mm (Twill/Polo), schwere
+    Maschenware/Sweat 6,4–7,6 mm; Schreibschriften brauchen mehr (ASI:
+    verzierte Schriften unter ca. 12 mm Gesamthöhe sticken selten sauber)."""
+    from .text import finde_schrift, x_hoehe_anteil
     s = finde_schrift(schrift_name)
     zeilen = max(1, text.count("\\n") + 1)
     h = []
@@ -95,6 +99,21 @@ def text_hinweise(text, schrift_name, breite, hoehe, png):
         if zeilen_h * 0.75 < s.min_hoehe_mm:
             h.append(f"Achtung: Großbuchstaben ca. {zeilen_h * 0.75:.1f} mm hoch, für {s.name} werden mindestens "
                      f"{s.min_hoehe_mm:.0f} mm empfohlen. Größer sticken oder kräftigere Schrift wählen.")
+        if any(ch.islower() for ch in text):
+            xh = zeilen_h * x_hoehe_anteil(text, s)
+            ziel = (stoff.min_klein_mm if stoff is not None else 6.2)
+            if "Schreib" in s.stil or "Pinsel" in s.stil:
+                ziel += 0.6  # Schreibschrift: dünne Verbindungen brauchen etwas mehr Höhe
+            if xh < ziel:
+                faktor = ziel / xh
+                vorschlag = (f"{breite * faktor:.0f} mm Breite" if breite else f"{ges_h * faktor:.0f} mm Höhe")
+                text_w = (f"Achtung: Kleinbuchstaben nur ca. {xh:.1f} mm hoch. Richtwert"
+                          f"{' für ' + stoff.name if stoff is not None else ''}: mind. {ziel:.1f} mm. "
+                          f"Empfehlung: mind. {vorschlag}, sonst feines Garn (60er) mit Nadel 65/9–70/10 "
+                          f"und langsam sticken (max. ca. 600–800 Stiche/min).")
+                h.append(text_w)
+                if log:
+                    log(text_w)
     h.append(f"Schrift: {s.name} ({s.stil}).")
     return h
 
@@ -358,6 +377,17 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
     max_d, anteil = dichte_pruefung(pat)
     st.max_einstiche = max_d
     log(f"Dichteprüfung: max. {max_d:.0f} Einstiche/mm², {anteil * 100:.1f} % der Fläche über {GRENZE_EINSTICHE}")
+    nest = nester_pruefung(pat)
+    st.max_nest = nest
+    log(f"Einstichnester: max. {nest} Einstiche im Umkreis 0,5 mm (Ziel höchstens {GRENZE_NEST}), "
+        f"{D.ausgeduennt[0]} Einstiche in Häufungen entfernt")
+    if nest > GRENZE_NEST:
+        hinweise.append(f"Achtung Einstichnest: bis {nest} Einstiche auf 1 mm Durchmesser (Ziel höchstens {GRENZE_NEST}). "
+                        "Dort reißt der Faden am ehesten: langsam sticken, Probestick machen.")
+    else:
+        hinweise.append(f"Einstichnester geprüft: höchstens {nest} Einstiche auf 1 mm Durchmesser; "
+                        f"{D.ausgeduennt[0]} Einstiche an Kreuzungen/Innenkurven ausgedünnt (Schutz gegen Fadenriss).")
+    D.ausgeduennt[0] = 0
     if anteil > 0.01:
         hinweise.append(f"Dichte: An {anteil * 100:.1f} % der Fläche mehr als {GRENZE_EINSTICHE} Einstiche/mm² "
                         "(z. B. Kreuzungen, Überlappungen). Beim Probestick auf Fadenriss achten.")
@@ -432,7 +462,7 @@ def main(argv=None):
     if a.text:
         e = text_zu_bild(a.text, a.schrift, a.textfarbe, a.ausgabe)
         a.eingabe = [e]
-        a._text_hinweise = text_hinweise(a.text, a.schrift, a.breite, a.hoehe, e)
+        a._text_hinweise = text_hinweise(a.text, a.schrift, a.breite, a.hoehe, e, stoff, print)
     for e in a.eingabe:
         try:
             breite, hoehe = a.breite, a.hoehe

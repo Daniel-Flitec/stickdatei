@@ -36,6 +36,8 @@ class Parameter:
     sprung_trim_ab: float = 3.0      # Sprünge länger als das -> Fadenschnitt (Wilcom/BERNINA: < 3 mm meist unsichtbar)
     verbinde_max: float = 12.0       # bis zu dieser Länge innerhalb der Fläche laufen statt springen
     min_stich: float = 0.25
+    text_satin: bool = False         # experimentell: Satin-Netz auch für breitere Schreibschrift (erzeugt dort Stichnester, daher aus)
+    max_einstiche_r05: int = 5       # höchstens so viele Einstiche im Umkreis 0,5 mm (ca. 9 je mm²)
 
 
 @dataclass
@@ -168,6 +170,7 @@ def strichbreite(poly: Polygon) -> float:
 
 
 pruef_log: list = []
+ausgeduennt = [0]
 
 
 def erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | None):
@@ -187,7 +190,8 @@ def erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | None
         return obj
     versuche = []
     netz = _mit_dichte(poly, P, start, fuellwinkel, "netz")
-    grenze = max(GRENZE_EINSTICHE, _max_dichte(obj)) + 1
+    # etwas Spielraum: Einstichnester werden danach ohnehin ausgedünnt
+    grenze = max(GRENZE_EINSTICHE, _max_dichte(obj)) + 3
     gueltig = lambda k: k is not None and k.laeufe and k.art != "fuell"
     # Satin-Netz zuerst (folgt jeder Spitze), Flicken nur wenn nötig
     reihe = [lambda: netz, lambda: _flicken(netz, poly, P) if gueltig(netz) else None,
@@ -321,7 +325,7 @@ def _erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | Non
             ziel = min(P.min_satin, 0.8) if diag > 15 else P.min_satin
             breiter = poly.buffer(max(0.0, (ziel - strich) / 2), join_style=1)
             if isinstance(breiter, Polygon) and not breiter.is_empty:
-                pts = G.satin_netz(breiter, max(P.satin_abstand, 0.42), 0.05, max(1.6, ziel + 0.4), start_pt=start)
+                pts = G.satin_netz(breiter, max(P.satin_abstand, 0.48), 0.05, max(1.6, ziel + 0.4), start_pt=start)
                 if pts:
                     obj = Objekt(breiter, "satin", 0)
                     obj.laeufe = [Lauf(pts, "satin")]
@@ -402,6 +406,13 @@ def _erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | Non
                 deck, mitte = sm
                 if math.dist(start, mitte[-1]) < math.dist(start, mitte[0]):
                     sm = (list(reversed(deck)), list(reversed(mitte)))
+            elif P.text_satin:
+                # verbundene Schreibschrift (verzweigte Mittellinie): Satin
+                # entlang aller Äste, Stiche immer quer zum Strich wie beim Profi
+                deck = G.satin_netz(poly, P.satin_abstand, P.zugausgleich_satin, P.satin_kurve_max, start_pt=start)
+                if deck:
+                    mitte = G.mittellinien_netz(poly, 20.0, start_pt=start)
+                    sm = (deck, mitte if mitte else [deck[0], deck[0]])
         if sm is not None:
             deck, mitte = sm
             obj = Objekt(poly, "satin", 0)
@@ -410,7 +421,9 @@ def _erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | Non
             if P.unterlage and breite >= 1.4:
                 # Unterlage nach Säulenbreite (Prinzip wie BERNINA/Wilcom):
                 # bis 3 mm Mittellauf, darüber zusätzlich Konturlauf
-                lauf = Lauf(G.geradstich(mitte, 2.0), "unterlage")
+                # Mittellauf mit 2,5 mm Stichen: hält die Säule, ohne an
+                # Kreuzungen (Hin- und Rückweg) Einstichnester zu bilden
+                lauf = Lauf(G.geradstich(mitte, 2.5), "unterlage")
                 if breite > 3.0:
                     for teil in G._polys(poly.buffer(-0.35, join_style=2)):
                         if teil.length > 2:
@@ -522,6 +535,7 @@ def digitalisiere(polys_je_farbe: dict[int, list[Polygon]], reihenfolge: list[in
         if not polys:
             continue
         block = Farbblock(c)
+        raster = G.Einstichraster(0.5)
         while polys:
             pt = Point(pos)
             i = min(range(len(polys)), key=lambda k: polys[k].distance(pt))
@@ -532,6 +546,30 @@ def digitalisiere(polys_je_farbe: dict[int, list[Polygon]], reihenfolge: list[in
                 weggelassen.append(poly)
                 continue
             if obj.laeufe:
+                # Einstichnester (Kreuzungen, Innenkurven, Übergänge zwischen
+                # Buchstaben) ausdünnen, auch über Objektgrenzen hinweg
+                vorher = [list(l.punkte) for l in obj.laeufe]
+                form_innen = obj.poly.buffer(0.05)
+                probe = G.Einstichraster(raster.r)
+                probe.zellen = {k: list(v) for k, v in raster.zellen.items()}
+                neu, n_weg = [], 0
+                for l in obj.laeufe:
+                    pk, n = G.ausduennen(l.punkte, probe, P.max_einstiche_r05, P.satin_max, form_innen)
+                    neu.append(pk); n_weg += n
+                # Deckung nach dem Ausdünnen erneut prüfen; würde eine Lücke
+                # entstehen, bleibt das Objekt unverändert
+                if n_weg:
+                    f1, l1, _ = G.abdeckung(obj.poly, [q for pk in neu for q in pk])
+                    f0, l0, _ = G.abdeckung(obj.poly, [q for pk in vorher for q in pk])
+                    if f1 > max(0.03, f0 + 0.005) or l1 > max(0.5, l0 + 0.1):
+                        neu, n_weg = vorher, 0
+                        for pk in neu:
+                            for q in pk:
+                                probe.add(q)
+                raster = probe
+                for l, pk in zip(obj.laeufe, neu):
+                    l.punkte = pk
+                ausgeduennt[0] += n_weg
                 block.objekte.append(obj)
                 pos = obj.laeufe[-1].punkte[-1]
         bloecke.append(block)

@@ -83,6 +83,17 @@ def rendere_text(text: str, schrift: Schrift, farbe=(0, 0, 0), groesse_px: int =
     return img.crop(img.getbbox())
 
 
+def x_hoehe_anteil(text: str, schrift: Schrift) -> float:
+    """Höhe der Kleinbuchstaben (x-Höhe) als Anteil an der Gesamthöhe des
+    gerenderten Textes (eine Zeile)."""
+    font = _font(schrift, 400)
+    tmp = ImageDraw.Draw(Image.new("L", (1, 1)))
+    bx = tmp.textbbox((0, 0), "x", font=font)
+    zeile = (text.split("\\n") if "\\n" in text else text.splitlines() or [text])[0]
+    bt = tmp.textbbox((0, 0), zeile, font=font)
+    return (bx[3] - bx[1]) / max(1, bt[3] - bt[1])
+
+
 def schriftmuster(text: str, pfad_png: str, pfad_pdf: str | None = None) -> str:
     """Übersicht: der eingegebene Text in allen Schriften, nummeriert."""
     zeilen_h, breite = 170, 1800

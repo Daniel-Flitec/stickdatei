@@ -23,6 +23,9 @@ class Stoff:
     topping: str
     nadel: str
     min_satin: float = 1.0     # Mindestbreite für schmale Satinsäulen (kleine Schrift, Linien)
+    min_klein_mm: float = 6.2  # Mindesthöhe Kleinbuchstaben (x-Höhe) bei Groß-/Kleinschrift
+    # Richtwerte (Ignition Drawing, Small Lettering Guide): Twill/Polo 6,2 mm,
+    # schwere Maschenware/Fleece 6,4 mm mit Folie, sonst 7,6 mm
 
 
 STOFFE = {s.key: s for s in [
@@ -38,14 +41,14 @@ STOFFE = {s.key: s for s in [
           "Schneidvlies (Cutaway) 2,5 oz", "wasserlösliche Folie empfohlen", "75/11, Kugelspitze", 1.1),
     Stoff("sweat", "Sweat / Hoodie", "Sweatshirt, Kapuzenpulli",
           0.42, 0.40, 0.25, 0.30, 3.0, 1.6, True,
-          "Schneidvlies (Cutaway) 2,5–3 oz", "wasserlösliche Folie empfohlen", "75/11, Kugelspitze", 1.1),
+          "Schneidvlies (Cutaway) 2,5–3 oz", "wasserlösliche Folie empfohlen", "75/11, Kugelspitze", 1.1, 6.4),
     Stoff("strick", "Strick / Strickfleece", "Strickjacke, Strickfleece-Jacke, Pullover",
           0.42, 0.40, 0.28, 0.32, 3.0, 1.5, True,
           "Schneidvlies (Cutaway) 2,5–3 oz", "wasserlösliche Folie unbedingt, sonst sinkt kleine Schrift in die Maschen",
-          "75/11, Kugelspitze", 1.2),
+          "75/11, Kugelspitze", 1.2, 7.6),
     Stoff("fleece", "Fleece / Frottee (Flor)", "Fleecejacke, Handtuch, Bademantel",
           0.40, 0.38, 0.25, 0.30, 3.0, 1.5, True,
-          "Schneidvlies (Fleece), Reißvlies (Frottee)", "wasserlösliche Folie unbedingt", "75/11 oder 80/12", 1.2),
+          "Schneidvlies (Fleece), Reißvlies (Frottee)", "wasserlösliche Folie unbedingt", "75/11 oder 80/12", 1.2, 7.6),
     Stoff("twill", "Twill / Canvas / Denim", "Caps, Arbeitskleidung, Jeans, Taschen",
           0.40, 0.38, 0.15, 0.20, 3.5, 2.2, True,
           "Reißvlies (Tearaway), fest", "nicht nötig", "80/12, Rundspitze"),

@@ -87,6 +87,18 @@ Einstiche/mm². Fällt ein Objekt durch, wird nacheinander versucht:
 Was danach noch abweicht, steht als Warnung mit Position auf dem Produktionsblatt.
 Anlass: Im „D“ von „Karl Heinz Drews“ fehlte der Haken oben links.
 
+## Schutz gegen Fadenriss (Einstichnester)
+Nach einem Fadenriss im Probestick (Übergang „e“/„w“ in kleiner Schreibschrift)
+prüft das Programm zusätzlich, wie viele Einstiche auf 1 mm Durchmesser liegen.
+Häufungen an Kreuzungen, Innenkurven und Säulenenden werden ausgedünnt
+(Zickzack-Punkte auf derselben Seite zusammengefasst, Rückwege als längere
+Laufstiche innerhalb der Form); danach wird die Deckung erneut geprüft.
+Ziel: höchstens 8 Einstiche je 1 mm Durchmesser. Vernähen mit 2 statt 4 Stichen.
+Richtwerte aus der Praxis: Kleinbuchstaben mind. 6,2 mm (Twill/Polo),
+6,4–7,6 mm auf Sweat/Strick/Fleece; Schreibschrift etwas mehr. Darunter warnt
+das Programm und empfiehlt eine Breite sowie 60er Garn mit Nadel 65/9–70/10
+und reduzierte Geschwindigkeit.
+
 ## Übernommen aus BERNINA/Wilcom-Prinzipien und einer Profi-Datei
 
 - Unterlage nach Säulenbreite: bis 3 mm Mittellauf, darüber zusätzlich Konturlauf, ab 4 mm Zickzack; Flächen Konturlauf + Gitter
