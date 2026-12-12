@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 import pyembroidery as pe
 from shapely.ops import unary_union
+from shapely.geometry import LineString, Point
 
 from . import geometrie as G
 from .digitize import Parameter, _verbinden
@@ -238,7 +239,7 @@ def nester_begrenzen(pat, grenze: int = 8, r: float = 0.5, max_stich: float = 4.
     from .geometrie import Einstichraster
     st = pat.stitches
     raster = Einstichraster(r)
-    neu, weg = [], 0
+    neu, weg, verschoben = [], 0, 0
     for k, (x, y, c) in enumerate(st):
         cc = c & pe.COMMAND_MASK
         if cc == pe.COLOR_CHANGE:
@@ -252,6 +253,24 @@ def nester_begrenzen(pat, grenze: int = 8, r: float = 0.5, max_stich: float = 4.
                 if math.dist((vx, vy), (nx, ny)) <= max_stich:
                     weg += 1
                     continue
+                # Teilungspunkt eines Split-Satins (liegt auf der Linie
+                # Vorgänger->Nachfolger): entlang der Linie an eine freiere
+                # Stelle schieben statt weglassen (sonst Stich > max_stich).
+                # Müller-Logo 160 mm: Teilungspunkte im Innenbogen bildeten
+                # ein Nest mit 11 Einstichen.
+                lin = LineString([(vx, vy), (nx, ny)])
+                if lin.length > 0 and lin.distance(Point(p)) < 0.15:
+                    besten = None
+                    for t in (0.5, 0.4, 0.6, 0.33, 0.67, 0.27, 0.73):
+                        q = lin.interpolate(t, normalized=True)
+                        n_q = raster.anzahl((q.x, q.y))
+                        if n_q + 1 <= grenze and max(t, 1 - t) * lin.length <= max_stich + 0.6:
+                            besten = (q.x, q.y)
+                            break
+                    if besten is not None:
+                        p = besten
+                        x, y = int(round(p[0] * 10)), int(round(p[1] * 10))
+                        verschoben += 1
             raster.add(p)
         neu.append([x, y, c])
     pat.stitches = neu

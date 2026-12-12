@@ -129,6 +129,22 @@ Seite 0,36–0,40 mm.
 
 Tests: `tests/test_blockschrift.py`.
 
+## Qualitätssperre (keine schlechte Datei mehr)
+Seit dem Probestick Müller-Logo (12.12.2026: kleine Fettschrift lief zu, Orange riss,
+Weiß deckte nicht auf Schwarz) gibt das Programm eine Datei nur frei, wenn sie
+Profi-Grenzen einhält. Sonst bricht es ab, nennt den Grund und schlägt eine Lösung vor
+(meist eine größere Endbreite). Mit `--trotzdem` entsteht die Datei dennoch (nicht empfohlen).
+
+1. **Innenräume** (Loch in „a“, „e“, „o“, „g“): mindestens 0,55 mm und bei fetten Strichen
+   75 % der Strichbreite (höchstens 1,0 mm gefordert). Fehlen bis 0,2 mm, werden die Striche
+   dieser Zeile automatisch verschlankt (Profi-Technik „Counter öffnen“, Strich bleibt ≥ 0,8 mm)
+   und die Abweichung auf dem Produktionsblatt genannt. Fehlt mehr: Abbruch mit Mindestbreite.
+   Löcher, in denen eine andere Garnfarbe liegt (Wappen, Bilder), zählen nicht.
+2. **Einstichnester:** höchstens 8 Einstiche im Umkreis 0,5 mm je Farbe. Teilungspunkte von
+   Split-Satin werden versetzt und im Nest entlang des Stichs verschoben statt weggelassen.
+3. **Dunkler Stoff:** Füllreihen 0,32 mm, Satin 0,38 mm, damit nichts durchscheint
+   (Profi-Richtwert ~7,5 mm Faden je mm²; die gerissene Datei hatte nur 3,7).
+
 ## Schreibschrift wie von Hand digitalisiert
 Anlass: Im zweiten Probestick war das einzeln stehende „D“ sauber, die
 verbundenen Buchstaben wirkten ausgefranst. Das „D“ ist eine einzige

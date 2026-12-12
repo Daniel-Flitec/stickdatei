@@ -193,14 +193,18 @@ def frage_groesse(eingabe, motiv_ratio):
         return b, h
 
 
-FUELL_ABSTAND_DUNKEL = 0.36
+class QualitaetsFehler(Exception):
+    """Datei verletzt Profi-Grenzen und wird nicht ausgegeben."""
+
+
+FUELL_ABSTAND_DUNKEL = 0.32
 SATIN_ABSTAND_DUNKEL = 0.38
 
 
 def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_farben=12,
                 garne=("madeira",), hintergrund_sticken=False, fuellwinkel=None,
                 dichte=None, ohne_unterlage=False, farben_hex=None, seite=0, log=print, stoff=None,
-                bernina_exp=False, stofffarbe=None, scharf=False, extra_hinweise=None):
+                bernina_exp=False, stofffarbe=None, scharf=False, extra_hinweise=None, trotzdem=False):
     if stoff is None:
         raise ValueError("Bitte die Stoffart angeben (z. B. baumwolle, jersey, pique, sweat, fleece, twill, softshell, leder).")
     if isinstance(stoff, str):
@@ -344,6 +348,12 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
     log(f"Vektordatei: {svg_pfad}")
     masken = D.masken_mit_ueberlappung(label, reihenfolge, PX, P.ueberlappung)
     polys = {c: G.maske_zu_polygonen(masken[c], PX) for c in reihenfolge}
+    # ---- Qualität 1: Innenräume stickbar? (sonst laufen sie zu, Fadenriss) ----
+    from . import qualitaet as Q
+    polys, q_hinw, q_fehler, q_faktor = Q.innenraeume_pruefen(polys, D.strichbreite, log=log)
+    hinweise += q_hinw
+    if q_fehler and not trotzdem:
+        raise QualitaetsFehler(Q.freigabe(q_fehler, q_faktor, breite_mm, hoehe_mm))
     if glyphen:
         # Schreibschrift Buchstabe für Buchstabe: jedes Wort in seine Glyphen
         # teilen (Übergänge überlappen leicht), jede Glyphe eigenes Objekt
@@ -400,6 +410,14 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
         if len(je) == len(st.stiche_je_block):
             st.stiche_je_block = je
         log(f"Nest-Sicherung: {entfernt} Einstiche an Übergängen weggelassen (Grenze {GRENZE_NEST} je 1 mm Ø)")
+
+    # ---- Qualität 2: Einstichnester nach der Sicherung ----
+    from .export import nester_pruefung
+    n_nest = nester_pruefung(pat)
+    n_nest = n_nest[0] if isinstance(n_nest, tuple) else n_nest
+    if n_nest > Q.GRENZE_NEST and not trotzdem:
+        raise QualitaetsFehler(Q.freigabe([f"Einstichnest mit {n_nest} Einstichen auf 1 mm (höchstens {Q.GRENZE_NEST})."],
+                                          1.0, breite_mm, hoehe_mm))
 
     dst_pfad = os.path.join(ausgabe_dir, name + ".dst")
     schreibe_dst(pat, dst_pfad, name.upper())
@@ -500,6 +518,8 @@ def main(argv=None):
     ap.add_argument("--ohne-unterlage", action="store_true")
     ap.add_argument("--stofffarbe", help="Farbe des Stoffs (z. B. schwarz, anthrazit, weiss oder #303030). "
                     "Zu ähnliche Garne werden durch eine Kontrastfarbe ersetzt.")
+    ap.add_argument("--trotzdem", action="store_true",
+                    help="Datei auch ausgeben, wenn die Qualitätsprüfung nicht bestanden ist (nicht empfohlen)")
     ap.add_argument("--bernina-exp", action="store_true", help="zusätzlich EXP + INF für BERNINA-Maschinen schreiben")
     ap.add_argument("--seite", type=int, default=1, help="PDF-Seite (ab 1)")
     a = ap.parse_args(argv)
@@ -544,7 +564,7 @@ def main(argv=None):
                         a.hintergrund_sticken, a.fuellwinkel, a.dichte, a.ohne_unterlage,
                         a.feste_farben.split(",") if a.feste_farben else None, a.seite - 1, stoff=stoff, bernina_exp=a.bernina_exp,
                         stofffarbe=a.stofffarbe, scharf=bool(a.text),
-                        extra_hinweise=getattr(a, "_text_hinweise", None))
+                        extra_hinweise=getattr(a, "_text_hinweise", None), trotzdem=a.trotzdem)
         except Exception as ex:  # noqa: BLE001
             print(f"FEHLER bei {e}: {ex}", file=sys.stderr)
             if len(a.eingabe) == 1:

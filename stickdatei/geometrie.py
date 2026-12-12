@@ -1281,6 +1281,7 @@ def _glaetten(a, fenster_mm=0.5):
 
 
 INNENRAUM_MIN = 0.6  # mm Stoff, der in engen Innenräumen sichtbar bleiben muss
+T_STOSS_FAKTOR = 1.2  # Strich läuft durch, wenn das Ende > 1,2 Halbbreiten + 0,3 mm von seinen Enden weg liegt (fettes „H“)
 ECKE_UEBERSTAND = 0.6  # Säulen an geteilten Ecken überlappen um 1 Halbbreite
 ECKE_GRAD = 75.0  # schärfere Richtungswechsel (über ±1,2 Halbbreiten) werden geteilt
 
@@ -1671,7 +1672,7 @@ def satin_striche_rand(poly: Polygon, dichte: float, zugausgleich: float, max_br
             if j == i or flaechen[j].is_empty:
                 continue
             if LineString(tj).distance(Point(p)) < 1.3 * max(m, mj) and \
-                    min(math.dist(p, tj[0]), math.dist(p, tj[-1])) > 2.0 * max(m, mj):
+                    min(math.dist(p, tj[0]), math.dist(p, tj[-1])) > T_STOSS_FAKTOR * mj + 0.3:
                 out.append(flaechen[j])
         return unary_union(out) if out else None
 
@@ -1699,7 +1700,9 @@ def satin_striche_rand(poly: Polygon, dichte: float, zugausgleich: float, max_br
                 s0 = max(0.0, grenze - 0.3)
             else:
                 s1 = min(L, grenze + 0.3)
-        if (s0 > 0 or s1 < L) and s1 - s0 >= 0.5 * L and s1 - s0 > 0.6:
+        # kurze Querbalken (fettes „H“) dürfen stärker gekürzt werden: der Rest
+        # muss nur 1,5 Halbbreiten lang bleiben
+        if (s0 > 0 or s1 < L) and s1 - s0 >= min(0.5 * L, max(0.6, 1.5 * m)) and s1 - s0 > 0.6:
             tt = np.concatenate([[s0], dd[(dd > s0) & (dd < s1)], [s1]])
             neu = np.stack([np.interp(tt, dd, a[:, 0]), np.interp(tt, dd, a[:, 1])], 1)
             teile_alle[i][0] = neu
@@ -1760,22 +1763,34 @@ def _auto_verl(poly, t, m, f, e):
 
 
 def lange_stiche_teilen(punkte, max_len: float):
-    """Teilt Stiche länger als max_len in gleich lange Teile; die Teilungs-
-    punkte werden von Stich zu Stich versetzt (Ziegelmuster), damit keine
-    Lochreihe entsteht (Split-Satin)."""
+    """Teilt Stiche länger als max_len in gleich lange Teile (Split-Satin).
+    Die Teilungspunkte werden versetzt; in Bögen laufen sie sonst zur Mitte
+    zusammen und bilden ein Nest (Müller-Logo 160 mm: 12 Einstiche auf 1 mm).
+    Für jeden Teilungspunkt wird unter mehreren Lagen die gewählt, die am
+    weitesten von den zuletzt gesetzten Teilungspunkten entfernt liegt."""
     if len(punkte) < 2 or max_len <= 0:
         return list(punkte)
     out = [punkte[0]]
-    k = 0
+    letzte = []
     for a, b in zip(punkte, punkte[1:]):
         d = math.dist(a, b)
         if d > max_len:
             n = int(math.ceil(d / max_len))
-            # drei versetzte Teilungslinien: Einstiche verteilen sich, kein Nest
-            versatz = (0.0, -0.16, 0.16)[k % 3] / n
             for j in range(1, n):
-                t = j / n + versatz
-                out.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
-            k += 1
+                kand = []
+                for v in (0.0, -0.16, 0.16, -0.08, 0.08):
+                    t = j / n + v / n
+                    q = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+                    naechst = min((math.dist(q, r) for r in letzte[-12:]), default=9.9)
+                    kand.append((naechst, q))
+                bester = max(kand, key=lambda k: k[0])
+                dicht = sum(1 for r in letzte[-16:] if math.dist(bester[1], r) < 0.5)
+                if dicht >= 4 and d <= 1.4 * max_len:
+                    # Innenbogen: Teilungspunkte drängen sich -> diesen Stich
+                    # ungeteilt lassen (leicht länger statt Einstichnest)
+                    break
+                q = bester[1]
+                out.append(q)
+                letzte.append(q)
         out.append(b)
     return out

@@ -83,3 +83,14 @@ def test_breiter_bogen_ohne_faecher():
     bl = D.digitalisiere({0: [u]}, [0], P)
     for o in bl[0].objekte:
         assert D._kreuzungen(o) <= D.KREUZUNG_MAX + 0.01
+
+
+def test_h_querbalken_endet_an_den_schenkeln():
+    # Querbalken lief früher in die Schenkel hinein (dichter Zickzack-Knoten
+    # im „H“ von „Haus“); er darf höchstens ~0,4 mm in den Schenkel ragen
+    saeulen = G.satin_striche_rand(_fettes_h(), 0.36, 0.2, 5.8, min_breite=1.0, mit_mitte=True)
+    quer = [z[0] if isinstance(z, tuple) else z for z in saeulen]
+    quer = [p for p in quer if max(q[1] for q in p) - min(q[1] for q in p) < 3.0]
+    assert len(quer) == 1
+    xs = [q[0] for q in quer[0]]
+    assert min(xs) >= 2.2 - 0.4 and max(xs) <= 3.8 + 0.4

@@ -794,6 +794,60 @@ def _ordne_laeufe(liste, start, erlaubt, P, art):
 weggelassen: list = []
 
 
+def _schriftzug_gruppen(polys):
+    """Buchstaben eines Schriftzugs finden: gleiche Zeile (Höhen überlappen
+    stark), ähnliche Größe, kleiner Abstand. Rückgabe: Liste von Gruppen."""
+    n = len(polys)
+    b = [q.bounds for q in polys]
+    eltern = list(range(n))
+
+    def wurzel(i):
+        while eltern[i] != i:
+            eltern[i] = eltern[eltern[i]]
+            i = eltern[i]
+        return i
+    for i in range(n):
+        for j in range(i + 1, n):
+            hi, hj = b[i][3] - b[i][1], b[j][3] - b[j][1]
+            if min(hi, hj) < 2.0 or max(hi, hj) > 1.6 * min(hi, hj):
+                continue
+            ueb = min(b[i][3], b[j][3]) - max(b[i][1], b[j][1])
+            luecke = max(b[i][0], b[j][0]) - min(b[i][2], b[j][2])
+            if ueb >= 0.6 * min(hi, hj) and luecke < 0.5 * max(hi, hj):
+                eltern[wurzel(i)] = wurzel(j)
+    gruppen = {}
+    for i in range(n):
+        gruppen.setdefault(wurzel(i), []).append(i)
+    return [g for g in gruppen.values() if len(g) >= 3]
+
+
+def _schriftzug_einheitlich(polys, P, fuellwinkel):
+    """Einheitlicher Look je Schriftzug: Werden breite Buchstaben eines
+    Wortes teils als Satin, teils als Füllstich gestickt, glänzt der
+    Schriftzug ungleich. Dann bekommen alle breiten Buchstaben des Wortes
+    Füllstich mit demselben Winkel. Rückgabe: {id(poly): winkel}."""
+    out = {}
+    for g in _schriftzug_gruppen(polys):
+        breit = [polys[i] for i in g if strichbreite(polys[i]) >= 2.6]
+        if len(breit) < 2:
+            continue
+        arten, winkel = [], None
+        for q in breit:
+            o = _erzeuge_objekt(q, P, q.exterior.coords[0], fuellwinkel, False)
+            if o is None:
+                continue
+            if o.art == "fuell" and not getattr(o, "striche", False):
+                arten.append("fuell")
+                if winkel is None:
+                    winkel = o.winkel
+            else:
+                arten.append("satin")
+        if "fuell" in arten and "satin" in arten and winkel is not None:
+            for q in breit:
+                out[id(q)] = winkel
+    return out
+
+
 def digitalisiere(polys_je_farbe: dict[int, list[Polygon]], reihenfolge: list[int], P: Parameter,
                   fuellwinkel: float | None = None):
     bloecke = []
@@ -803,6 +857,7 @@ def digitalisiere(polys_je_farbe: dict[int, list[Polygon]], reihenfolge: list[in
         if not polys:
             continue
         alle = list(polys)
+        einheitlich = _schriftzug_einheitlich(alle, P, fuellwinkel)
         block = Farbblock(c)
         raster = G.Einstichraster(0.5)
         while polys:
@@ -834,7 +889,13 @@ def digitalisiere(polys_je_farbe: dict[int, list[Polygon]], reihenfolge: list[in
                 P_obj = _rp(P, zugausgleich_fuell=min(P.zugausgleich_fuell, rest))
                 if not P.text_satin:
                     P_obj = _rp(P_obj, zugausgleich_satin=min(P.zugausgleich_satin, rest))
-            obj = erzeuge_objekt(poly, P_obj, start, fuellwinkel)
+            fw = fuellwinkel
+            if id(poly) in einheitlich:
+                # Schriftzug einheitlich als Füllstich mit gleichem Winkel
+                from dataclasses import replace as _rp2
+                P_obj = _rp2(P_obj, satin_max=0.0, satin_kurve_max=0.0, striche_auto=False)
+                fw = einheitlich[id(poly)]
+            obj = erzeuge_objekt(poly, P_obj, start, fw)
             if obj is None:
                 weggelassen.append(poly)
                 continue
