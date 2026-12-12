@@ -74,3 +74,8 @@ def test_karl_heinz_drews_nester_und_schnitte(karl):
     schnitte = sum(1 for *_, c in pat.stitches if c & pe.COMMAND_MASK == pe.TRIM)
     # drei Wörter + i-Punkt: nur zwischen Wörtern / zum Punkt schneiden
     assert schnitte <= 8
+
+
+def test_abgleichbild_wird_erzeugt(karl):
+    aus, _ = karl
+    assert os.path.exists(os.path.join(aus, "Karl_Heinz_Drews_abgleich_vorlage.png"))

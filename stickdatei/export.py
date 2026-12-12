@@ -21,6 +21,7 @@ class Statistik:
     breite_mm: float = 0
     hoehe_mm: float = 0
     stiche_je_block: list = field(default_factory=list)
+    mitte: tuple = (0.0, 0.0)  # Motiv-Mittelpunkt in mm (Nullpunkt der DST)
     arten_je_block: list = field(default_factory=list)
 
 
@@ -56,6 +57,7 @@ def baue_muster(bloecke, farben_threads, P: Parameter):
 
     pat = pe.EmbPattern()
     st = Statistik(breite_mm=maxx - minx, hoehe_mm=maxy - miny)
+    st.mitte = (cx, cy)
 
     def u(p):  # mm -> 0,1 mm, zentriert
         return ((p[0] - cx) * 10.0, (p[1] - cy) * 10.0)
@@ -193,3 +195,35 @@ def nester_pruefung(pat, r=0.5):
             raster.add(p)
             gleich.add(p)
     return m
+
+
+def abgleich_bild(pfad, polys_je_farbe, pat, mitte, px_pro_mm: float = 25.0):
+    """Abgleichbild für die Sichtkontrolle: Vektorvorlage hellrot, darüber
+    jeder Stich der DST als dunkle Linie. Lücken (rot ohne Stich) und
+    Überstände (Stich außerhalb) sind so Buchstabe für Buchstabe sichtbar."""
+    import cv2
+    import numpy as np
+    alle = [p for ps in polys_je_farbe.values() for poly in ps for p in poly.exterior.coords]
+    if not alle:
+        return None
+    minx = min(p[0] for p in alle) - 1.5; miny = min(p[1] for p in alle) - 1.5
+    maxx = max(p[0] for p in alle) + 1.5; maxy = max(p[1] for p in alle) + 1.5
+    S = px_pro_mm
+    img = np.full((int((maxy - miny) * S) + 1, int((maxx - minx) * S) + 1, 3), 255, np.uint8)
+
+    def P(x, y):
+        return int(round((x - minx) * S)), int(round((y - miny) * S))
+    for ps in polys_je_farbe.values():
+        for poly in ps:
+            cv2.fillPoly(img, [np.array([P(*q) for q in poly.exterior.coords], np.int32)], (170, 170, 255))
+            for r in poly.interiors:
+                cv2.fillPoly(img, [np.array([P(*q) for q in r.coords], np.int32)], (255, 255, 255))
+    vor = None
+    for x, y, c in pat.stitches:
+        c &= pe.COMMAND_MASK
+        q = P(x / 10.0 + mitte[0], y / 10.0 + mitte[1])
+        if c == pe.STITCH and vor is not None:
+            cv2.line(img, vor, q, (40, 40, 40), 1, cv2.LINE_AA)
+        vor = q if c in (pe.STITCH, pe.JUMP) else None
+    cv2.imwrite(pfad, img)
+    return pfad

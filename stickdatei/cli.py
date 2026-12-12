@@ -378,6 +378,10 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
     dst_pfad = os.path.join(ausgabe_dir, name + ".dst")
     schreibe_dst(pat, dst_pfad, name.upper())
     log(f"DST geschrieben: {dst_pfad} ({st.stiche} Stiche, {st.farbwechsel} Farbwechsel, {st.fadenschnitte} Schnitte)")
+    # Sichtkontrolle (Präzisionsvorgabe): Vorlage rot, Stiche schwarz
+    from .export import abgleich_bild
+    abgleich_bild(os.path.join(ausgabe_dir, name + "_abgleich_vorlage.png"), rein, pat, st.mitte)
+    log("Abgleichbild: " + name + "_abgleich_vorlage.png (Vorlage rot, Stiche schwarz)")
 
     if bernina_exp:
         # Zusätzlich EXP + INF: EXP ist das Maschinenformat von BERNINA,
