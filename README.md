@@ -116,7 +116,9 @@ wird automatisch Strich für Strich als Satin gestickt, wie bei der Schreibschri
    wie in der Profi-Datei als Satin je Strich gestickt, nicht als Füllstich –
    aber nur, wenn die Säulen die Vorlage ohne Nachbesserung decken (sonst
    Füllstich, z. B. „e“ mit kleinem Innenraum). Gedrungene Flächen
-   (Fensterfelder) bekommen Satin mit festem Winkel.
+   (Fensterfelder) bekommen Satin mit festem Winkel. Breite Säulen mit Fächer
+   (über 2 % sich kreuzende Nachbarstiche, `KREUZUNG_MAX`) werden verworfen.
+   Schmale Lücken zwischen Flächen bleiben auch bei Satin offen.
 9. Auto-Split: Satinstiche über 7 mm (Maschenware: 4 mm) werden geteilt, die
    Teilungspunkte auf drei versetzten Linien (keine Lochreihe, kein Nest).
 10. Nest-Ausdünnung zählt nur fremde Einstiche (Kreuzung, Überlappung), nicht

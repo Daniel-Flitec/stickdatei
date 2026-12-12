@@ -15,6 +15,7 @@ from . import geometrie as G
 
 
 STRICH_SATIN_BIS = 4.8  # mm Strichbreite: bis hier Satin je Strich (darüber Füllstich)
+KREUZUNG_MAX = 0.02  # Anteil sich kreuzender Nachbarstiche (Fächer) bei breiten Säulen
 BUCHSTABE_MAX_MM = 25.0  # breite Striche je Strich nur bei buchstabengroßen Formen (Diagonale)
 
 
@@ -491,6 +492,22 @@ def _flicken(obj, poly, P):
     return neu
 
 
+def _kreuzungen(obj):
+    """Anteil der Satinstiche, die den übernächsten Stich (Nachbarstich auf
+    derselben Laufrichtung) kreuzen – Maß für Fächer in Bögen."""
+    n = k = 0
+    for l in obj.laeufe:
+        z = l.punkte
+        for i in range(len(z) - 3):
+            a, b, c, d = z[i], z[i + 1], z[i + 2], z[i + 3]
+            if math.dist(a, b) < 0.8 or math.dist(c, d) < 0.8:
+                continue
+            n += 1
+            if G._schnitt(a, b, c, d) is not None:
+                k += 1
+    return k / n if n else 0.0
+
+
 def _form_ok(obj, poly, P=None):
     pts = [p for l in obj.laeufe for p in l.punkte]
     # Feine Linien werden absichtlich auf min_satin verbreitert (Profi-Praxis),
@@ -610,7 +627,7 @@ def _erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | Non
                     # sauber decken (sonst Fächer an Innenräumen wie beim „e“):
                     # dann lieber Satin mit festem Winkel oder Füllstich
                     ok_b, _ = _form_ok(obj, poly, P)
-                    if not ok_b or _max_dichte(obj) > GRENZE_EINSTICHE:
+                    if not ok_b or _max_dichte(obj) > GRENZE_EINSTICHE or _kreuzungen(obj) > KREUZUNG_MAX:
                         obj = None
                 if obj is not None:
                     return obj
@@ -808,11 +825,15 @@ def digitalisiere(polys_je_farbe: dict[int, list[Polygon]], reihenfolge: list[in
             P_obj = P
             abst = [q.distance(poly) for q in alle if q is not poly]
             abst = [a for a in abst if a >= 0.05]
-            if abst and min(abst) < G.INNENRAUM_MIN + 2 * P.zugausgleich_fuell:
+            if abst and min(abst) < G.INNENRAUM_MIN + 2 * max(P.zugausgleich_fuell, P.zugausgleich_satin):
                 rest = max(0.0, (min(abst) - G.INNENRAUM_MIN) / 2)
                 from dataclasses import replace as _rp
-                # nur Füllstich; Satin hält Innenräume selbst offen (Strahl-Prüfung)
+                # Füllstich immer; Satin nur bei Bildern (Fensterfelder,
+                # Kacheln). Schreibschrift-Buchstaben stoßen absichtlich
+                # aneinander und behalten ihren Zugausgleich.
                 P_obj = _rp(P, zugausgleich_fuell=min(P.zugausgleich_fuell, rest))
+                if not P.text_satin:
+                    P_obj = _rp(P_obj, zugausgleich_satin=min(P.zugausgleich_satin, rest))
             obj = erzeuge_objekt(poly, P_obj, start, fuellwinkel)
             if obj is None:
                 weggelassen.append(poly)

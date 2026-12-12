@@ -51,3 +51,35 @@ def test_spalt_zwischen_flaechen_bleibt_offen():
     links = [p[0] for o in bl[0].objekte for l in o.laeufe for p in l.punkte if p[0] < 5.1]
     rechts = [p[0] for o in bl[0].objekte for l in o.laeufe for p in l.punkte if p[0] >= 5.1]
     assert min(rechts) - max(links) >= 0.3
+
+
+def test_fensterfelder_bleiben_getrennt():
+    # vier Scheiben 4,8 × 4,5 mm mit 0,6 mm Kreuz (Müller-Logo, 120 mm):
+    # auch als Satin darf der Zugausgleich das Kreuz nicht zunähen
+    import stickdatei.digitize as D
+    import stickdatei.stoffe as S
+    P = S.wende_an(D.Parameter(), S.finde_stoff("jersey"))
+    felder = [box(0, 0, 4.8, 4.5), box(5.4, 0, 10.2, 4.5), box(0, 5.1, 4.8, 9.6), box(5.4, 5.1, 10.2, 9.6)]
+    bl = D.digitalisiere({0: felder}, [0], P)
+    pts = [p for o in bl[0].objekte for l in o.laeufe for p in l.punkte]
+    links = [p[0] for p in pts if p[0] < 5.1]
+    rechts = [p[0] for p in pts if p[0] >= 5.1]
+    oben = [p[1] for p in pts if p[1] < 4.8]
+    unten = [p[1] for p in pts if p[1] >= 4.8]
+    assert min(rechts) - max(links) >= 0.3
+    assert min(unten) - max(oben) >= 0.3
+
+
+def test_breiter_bogen_ohne_faecher():
+    # fettes „u“ (Strich 3,7 mm, enger Innenbogen): keine sich kreuzenden
+    # Fächerstiche – sonst lieber Füllstich
+    import stickdatei.digitize as D
+    import stickdatei.stoffe as S
+    from shapely.geometry import Point
+    P = S.wende_an(D.Parameter(), S.finde_stoff("jersey"))
+    aussen = unary_union([box(0, 0, 9.0, 8.0), Point(4.5, 8.0).buffer(4.5)])
+    innen = unary_union([box(3.7, -1, 5.3, 8.0), Point(4.5, 8.0).buffer(0.8)])
+    u = aussen.difference(innen).intersection(box(0, 0, 9.0, 12.5))
+    bl = D.digitalisiere({0: [u]}, [0], P)
+    for o in bl[0].objekte:
+        assert D._kreuzungen(o) <= D.KREUZUNG_MAX + 0.01
