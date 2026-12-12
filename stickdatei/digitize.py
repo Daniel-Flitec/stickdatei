@@ -39,6 +39,7 @@ class Parameter:
     maschenware: bool = False
     text_satin_abstand_masche: float = 0.36  # Satin-Abstand je Kante für Schrift auf Maschenware
     text_zug_masche: float = 0.20            # Zugausgleich je Seite für Schrift auf Maschenware
+    striche_auto: bool = True        # kleine Schrift/schmale Formen in Bildern Strich für Strich als Satin
     text_satin: bool = False         # experimentell: Satin-Netz auch für breitere Schreibschrift (erzeugt dort Stichnester, daher aus)
     max_einstiche_r05: int = 5       # höchstens so viele Einstiche im Umkreis 0,5 mm (ca. 9 je mm²)
 
@@ -565,14 +566,18 @@ def _erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | Non
 
     # Kleine Schrift / schmale Striche (bis ca. 1,2 mm): schmale Satinsäulen
     # entlang der Mittellinie, funktioniert für jede Buchstabenform
-    schmal_bis, breit_bis = (1.6, 3.2) if P.text_satin else (P.schmal_satin_bis, 2.2)
+    # Strich für Strich (Satin je Strich wie von Hand): Schreibschrift aus dem
+    # Text-Modus und kleine Block-/Fettschrift in Bildern (Striche bis 2,6 mm,
+    # z. B. fettes „H“ mit 2,2 mm Schenkeln bei 6 mm Versalhöhe)
+    je_strich = P.text_satin or P.striche_auto
+    schmal_bis, breit_bis = (2.6, 3.4) if je_strich else (P.schmal_satin_bis, 2.2)
     if not nur_fuell and strich < schmal_bis and breite < breit_bis:
         zug = min(P.zugausgleich_satin, 0.06 if strich < 1.0 else 0.12)
         dichte_text = P.satin_abstand
-        if P.text_satin and P.maschenware:
+        if je_strich and P.maschenware:
             zug = min(P.zugausgleich_satin, P.text_zug_masche if strich >= 1.0 else 0.1)
             dichte_text = min(P.satin_abstand, P.text_satin_abstand_masche)
-        if P.text_satin and modus == "standard":
+        if je_strich and modus == "standard":
             # Schreibschrift wie von Hand digitalisiert: Wort in einzelne Striche
             # zerlegen (an Kreuzungen geradeaus weiter) und jeden Strich als
             # eigene, einfache Satinsäule sticken – so sauber wie ein
@@ -639,6 +644,16 @@ def _erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | Non
                         if teil.length > 2:
                             ring = G.ring_ab_punkt(list(teil.exterior.coords), lauf.punkte[-1])
                             lauf.punkte += G.geradstich(ring, 2.5)
+                # Decklage dort beginnen, wo die Unterlage endet; sonst läuft
+                # ein langer Verbindungsstich quer über den Stoff (z. B. vom
+                # spitzen Ende eines Bogens zurück zum Anfang)
+                ende = lauf.punkte[-1]
+                if math.dist(ende, deck[-1]) < math.dist(ende, deck[0]):
+                    deck = list(reversed(deck))
+                if math.dist(ende, deck[0]) > 1.0:
+                    verb = _verbinden(ende, deck[0], poly.buffer(0.05), P)
+                    if verb:
+                        lauf.punkte += verb
                 lauf.punkte += list(deck)
             else:
                 lauf = Lauf(deck, "satin")

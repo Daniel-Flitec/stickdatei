@@ -550,7 +550,12 @@ def mittellinien_netz(poly: Polygon, px_pro_mm: float = 20.0, mit_kanten: bool =
             # ragt der Ast deutlich über den Inkreis am Knoten hinaus, ist er
             # ein echter Strich und bleibt erhalten
             ueberstand = len(weg_s) + float(dt[e]) - float(dt[cur])
-            artefakt = len(weg_s) <= spur or ueberstand < SPITZE_FAKTOR * r_med
+            # Kurze Äste sind nur dann Artefakte, wenn sie kaum über den
+            # Inkreis am Knoten hinausragen (Ecken-Sporn ≈ 0,4 × Radius). Kurze
+            # echte Striche (Schenkel eines fetten „H“, Arme von „E“, „F“, „k“
+            # in kleiner Blockschrift) ragen um mehr als den Radius hinaus.
+            artefakt = (ueberstand < SPITZE_FAKTOR * r_med
+                        or (len(weg_s) <= spur and ueberstand < 1.2 * float(dt[cur])))
             if len(weg_s) <= max(spur, 1.3 * float(dt[cur]) + dt[e]) and artefakt and len(nb(cur)) > 2:
                 for q in weg_s:
                     pix.discard(q)
@@ -1258,6 +1263,7 @@ def _glaetten(a, fenster_mm=0.5):
     return b
 
 
+INNENRAUM_MIN = 0.6  # mm Stoff, der in engen Innenräumen sichtbar bleiben muss
 ECKE_UEBERSTAND = 0.6  # Säulen an geteilten Ecken überlappen um 1 Halbbreite
 ECKE_GRAD = 75.0  # schärfere Richtungswechsel (über ±1,2 Halbbreiten) werden geteilt
 
@@ -1351,9 +1357,40 @@ def saeule_am_rand(poly: Polygon, weg, rad_typ, dichte, zug, r_max, frei, ecke=(
     fein = max(0.015, dichte / 16)
     n = max(2, int(round((L + vor + nach) / fein)))
     t0, t1 = tangente(0.0), tangente(L)
-    out = []
-    letzte = {1: None, -1: None}
-    seite_jetzt = 1
+
+    def kante(seite, c, nrm, g_lim, s_):
+        v = nrm * seite
+        # Reichweite nach der örtlichen Strichbreite (Schreibschriften haben
+        # dicke Ab- und dünne Aufstriche), nicht nach dem Mittelwert
+        r_loc = rand.distance(Point(tuple(c))) if poly.contains(Point(tuple(c))) else rad_typ
+        lim = max(g_lim, min(r_max, 1.35 * r_loc + 0.15) * (g_lim / grenze))
+        r = _strahl(rand, tuple(c), tuple(v), lim)
+        if r is None:
+            # Kreuzung: kein Rand in Reichweite → örtliche bzw. typische Strichbreite
+            r = min(max(rad_typ, r_loc), lim)
+        aussen = s_ < 0 or s_ > L
+        if aussen and r < 0.08:
+            return None
+        if aussen:
+            r = min(r, rad_typ)  # über das Strichende hinaus nie breiter als der Strich
+        zug_loc = zug
+        if zug > 0 and not aussen:
+            # Innenräume offen halten (kleine Schrift: „a“, „e“, „s“): liegt
+            # hinter der Kante nur ein schmaler Spalt bis zum nächsten Strich,
+            # wird der Zugausgleich so begrenzt, dass mindestens INNENRAUM_MIN
+            # Stoff sichtbar bleibt (beide Seiten wachsen je um zug_loc)
+            p_ = c + v * (r + 0.02)
+            spalt = _strahl(rand, tuple(p_), tuple(v), INNENRAUM_MIN + 2 * zug + 0.05)
+            if spalt is not None:
+                zug_loc = min(zug, max(0.0, (spalt + 0.02 - INNENRAUM_MIN) / 2))
+        halb = r + zug_loc
+        if not aussen:
+            # Mindestbreite: schmale Säulen sinken sonst in Maschenware ein
+            halb = max(halb, min_breite / 2)
+        return tuple(c + v * halb)
+
+    # 1. alle Kantenpunkte (beide Seiten) entlang der Mittellinie bestimmen
+    roh = []  # (s_, {1: q, -1: q})
     for i in range(n + 1):
         s_ = -vor + (L + vor + nach) * i / n
         sc = min(max(s_, 0.0), L)
@@ -1378,36 +1415,29 @@ def saeule_am_rand(poly: Polygon, weg, rad_typ, dichte, zug, r_max, frei, ecke=(
             nrm = nrm * (1 - w_) + gv * w_
             nrm = nrm / (np.hypot(*nrm) or 1.0)
             g_lim = grenze * (1 + 1.5 * w_)
-        def kante(seite):
-            v = nrm * seite
-            # Reichweite nach der örtlichen Strichbreite (Schreibschriften haben
-            # dicke Ab- und dünne Aufstriche), nicht nach dem Mittelwert
-            r_loc = rand.distance(Point(tuple(c))) if poly.contains(Point(tuple(c))) else rad_typ
-            lim = max(g_lim, min(r_max, 1.35 * r_loc + 0.15) * (g_lim / grenze))
-            r = _strahl(rand, tuple(c), tuple(v), lim)
-            if r is None:
-                # Kreuzung: kein Rand in Reichweite → örtliche bzw. typische Strichbreite
-                r = min(max(rad_typ, r_loc), lim)
-            aussen = s_ < 0 or s_ > L
-            if aussen and r < 0.08:
-                return None
-            if aussen:
-                r = min(r, rad_typ)  # über das Strichende hinaus nie breiter als der Strich
-            halb = r + zug
-            if not aussen:
-                # Mindestbreite: schmale Säulen sinken sonst in Maschenware ein
-                halb = max(halb, min_breite / 2)
-            return tuple(c + v * halb)
-
+        roh.append((s_, {1: kante(1, c, nrm, g_lim, s_), -1: kante(-1, c, nrm, g_lim, s_)}))
+    # 2. Kanten als Schienen: auf jeder Seite dürfen die Einstiche entlang der
+    # Kante nie zurücklaufen. In engen Innenkurven (Bogen von „u“, „s“, „a“
+    # in kleiner Blockschrift) kreuzen sich sonst die Strahlen hinter dem
+    # Krümmungsmittelpunkt und alle Stiche enden im selben Punkt (Fächer,
+    # Einstichnest). Wie bei Satin mit zwei Schienen werden die Innenpunkte
+    # dort gleichmäßig über den Innenbogen verteilt.
+    for seite in (1, -1):
+        _schiene_glaetten(roh, seite, rand, rad_typ * 1.2 / max(1e-6, (L + vor + nach) / n), L)
+    # 3. Einstiche setzen
+    out = []
+    letzte = {1: None, -1: None}
+    seite_jetzt = 1
+    for i, (s_, qs) in enumerate(roh):
         seite = seite_jetzt
-        q = kante(seite)
+        q = qs[seite]
         if q is None:
             continue
         lq, lg = letzte[seite], letzte[-seite]
         if lq is not None and i < n:
             # weiter erst, wenn eine der beiden Kanten den Abstand erreicht
             # hat – in Kurven gibt die Außenkante den Takt vor
-            qg = kante(-seite) if lg is not None else None
+            qg = qs[-seite] if lg is not None else None
             # versetzt: die Gegenkante ist eine halbe Teilung weiter
             if math.dist(lq, q) < dichte and (qg is None or math.dist(lg, qg) < dichte / 2):
                 continue
@@ -1415,6 +1445,109 @@ def saeule_am_rand(poly: Polygon, weg, rad_typ, dichte, zug, r_max, frei, ecke=(
         letzte[seite] = q
         seite_jetzt = -seite
     return kurze_stiche(out)
+
+
+def _schiene_glaetten(roh, seite, rand, halb_fenster=20, L_=1e9):
+    """Kantenpunkte einer Seite monoton entlang des Formrands machen und
+    Stellen, an denen sie stehen bleiben oder zurücklaufen, gleichmäßig
+    verteilen (lineare Interpolation entlang des Rands)."""
+    idx = [k for k, (s_, qs) in enumerate(roh) if qs[seite] is not None and 0.0 <= s_ <= L_]
+    if len(idx) < 3:
+        return
+    ringe = [g for g in getattr(rand, "geoms", [rand])]
+    pts = [roh[k][1][seite] for k in idx]
+    # Ring, auf dem die meisten Punkte liegen (Außenkontur oder Innenraum)
+    def ring_von(p):
+        P_ = Point(p)
+        return min(range(len(ringe)), key=lambda j: ringe[j].distance(P_))
+    rid = [ring_von(p) for p in pts]
+    nah = [ringe[r_].distance(Point(p)) < 0.6 for r_, p in zip(rid, pts)]
+    # nur zusammenhängende Läufe bearbeiten: derselbe Ring, nahe am Rand,
+    # ohne Sprung (z. B. Kantenwechsel an einer Kreuzung wie beim „H“)
+    def zusammen(k):
+        if rid[k] != rid[k - 1] or not nah[k] or not nah[k - 1] or idx[k] != idx[k - 1] + 1:
+            return False
+        if math.dist(pts[k], pts[k - 1]) > 0.35:
+            return False
+        r_ = ringe[rid[k]]
+        du = abs(r_.project(Point(pts[k])) - r_.project(Point(pts[k - 1])))
+        du = min(du, r_.length - du)
+        return du < 0.5
+    start = 0
+    while start < len(idx):
+        ende = start
+        while ende + 1 < len(idx) and zusammen(ende + 1):
+            ende += 1
+        _lauf_glaetten(roh, seite, idx[start:ende + 1], pts[start:ende + 1], ringe[rid[start]], halb_fenster)
+        start = ende + 1
+
+
+def _lauf_glaetten(roh, seite, idx, pts, ring, halb_fenster=20):
+    if len(idx) < 3:
+        return
+    Lr = ring.length
+    if Lr < 1e-6:
+        return
+    nah = [ring.distance(Point(p)) < 0.6 for p in pts]
+    u = [ring.project(Point(p)) for p in pts]
+    # Umlauf am Ringanfang auflösen
+    for k in range(1, len(u)):
+        while u[k] - u[k - 1] > Lr / 2:
+            u[k] -= Lr
+        while u[k] - u[k - 1] < -Lr / 2:
+            u[k] += Lr
+    richtung = 1.0 if u[-1] >= u[0] else -1.0
+    v = [x * richtung for x in u]
+    # kumulatives Maximum: Rückläufe werden zu Stillstand
+    m = list(v)
+    for k in range(1, len(m)):
+        m[k] = max(m[k], m[k - 1])
+    if all(abs(m[k] - v[k]) < 1e-6 for k in range(len(v))):
+        # nichts läuft zurück; Stillstände prüfen
+        pass
+    # gleitender Mittelwert über rund eine Strichbreite: verteilt schnelle
+    # Sprünge und Stillstände gleichmäßig (bleibt monoton)
+    h = max(1, int(halb_fenster))
+    cs = np.concatenate([[0.0], np.cumsum(m)])
+    neu = []
+    for k in range(len(m)):
+        w_ = min(h, k, len(m) - 1 - k)
+        neu.append(float((cs[k + w_ + 1] - cs[k - w_]) / (2 * w_ + 1)))
+    for k_, x, war, ok in zip(idx, neu, v, nah):
+        if not ok or abs(x - war) < 1e-6:
+            continue
+        p_alt = np.array(roh[k_][1][seite], float)
+        r_alt = ring.interpolate(ring.project(Point(p_alt)))
+        off = p_alt - np.array([r_alt.x, r_alt.y])
+        x_ = (x * richtung) % Lr
+        q = ring.interpolate(x_)
+        q1, q2 = ring.interpolate((x_ - 0.05) % Lr), ring.interpolate((x_ + 0.05) % Lr)
+        tg = np.array([q2.x - q1.x, q2.y - q1.y])
+        nt = np.hypot(*tg)
+        neu_p = np.array([q.x, q.y])
+        lo = float(np.hypot(*off))
+        if nt > 1e-9 and lo > 1e-6:
+            nv = np.array([-tg[1], tg[0]]) / nt
+            if nv @ off < 0:
+                nv = -nv
+            neu_p = neu_p + nv * lo  # Zugausgleich/Mindestbreite beibehalten
+        roh[k_][1][seite] = (float(neu_p[0]), float(neu_p[1]))
+
+
+def _schnitt(p1, p2, p3, p4):
+    """Schnitt der Strecke p1→p2 mit p3→p4: Abstand von p1 bis zum
+    Schnittpunkt, oder None, wenn sie sich nicht schneiden."""
+    p1, p2, p3, p4 = (np.asarray(v, float) for v in (p1, p2, p3, p4))
+    r, s_ = p2 - p1, p4 - p3
+    den = r[0] * s_[1] - r[1] * s_[0]
+    if abs(den) < 1e-12:
+        return None
+    qp = p3 - p1
+    t = (qp[0] * s_[1] - qp[1] * s_[0]) / den
+    u = (qp[0] * r[1] - qp[1] * r[0]) / den
+    if 1e-6 < t < 1 and 0 <= u <= 1:
+        return float(t * np.hypot(*r))
+    return None
 
 
 def _saeulen_flaeche(z):

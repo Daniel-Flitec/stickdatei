@@ -87,6 +87,26 @@ Einstiche/mm². Fällt ein Objekt durch, wird nacheinander versucht:
 Was danach noch abweicht, steht als Warnung mit Position auf dem Produktionsblatt.
 Anlass: Im „D“ von „Karl Heinz Drews“ fehlte der Haken oben links.
 
+## Kleine Blockschrift in Bildern (Logo-Unterzeilen)
+
+Kleine, fette Schrift in Logos (z. B. 6 mm hohe Unterzeile in Arial-Black-Art)
+wird automatisch Strich für Strich als Satin gestickt, wie bei der Schreibschrift
+(`striche_auto`, Striche bis 2,6 mm). Regeln:
+
+1. Kurze echte Striche bleiben erhalten: Ein Skelett-Ast gilt nur dann als
+   Artefakt, wenn er kaum über den Inkreis am Knoten hinausragt (Eck-Sporn).
+   Die Schenkel eines fetten „H“ ragen weiter hinaus und bleiben.
+2. Kanten als Schienen: Auf jeder Seite laufen die Einstiche entlang des
+   Rands nur vorwärts; in engen Innenbögen („u“, „n“, „e“) werden sie
+   gleichmäßig über den Innenbogen verteilt statt in einem Punkt zu enden.
+3. Innenräume offen halten: Der Zugausgleich wird dort begrenzt, wo hinter
+   der Kante nur ein schmaler Spalt liegt; mindestens 0,6 mm Stoff bleibt
+   sichtbar (`INNENRAUM_MIN`).
+4. Satinsäulen mit Unterlage beginnen die Decklage dort, wo die Unterlage
+   endet – kein langer Verbindungsstich quer über den Stoff.
+
+Tests: `tests/test_blockschrift.py`.
+
 ## Schreibschrift wie von Hand digitalisiert
 Anlass: Im zweiten Probestick war das einzeln stehende „D“ sauber, die
 verbundenen Buchstaben wirkten ausgefranst. Das „D“ ist eine einzige
