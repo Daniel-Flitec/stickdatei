@@ -289,6 +289,9 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
 
     # ---- Digitalisieren ----
     P = S.wende_an(D.Parameter(), stoff)
+    if scharf:
+        # Text: auch verbundene Schreibschrift als Satin quer zum Strich
+        P.text_satin = True
     log(f"Stoff: {stoff.name} → Fülldichte {P.fuell_abstand} mm, Zugausgleich {P.zugausgleich_fuell}/{P.zugausgleich_satin} mm")
     if dichte:
         P.fuell_abstand = dichte

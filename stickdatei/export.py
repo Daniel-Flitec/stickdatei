@@ -157,12 +157,21 @@ def nester_pruefung(pat, r=0.5):
     from .geometrie import Einstichraster
     m = 0
     raster = Einstichraster(r)
+    raster_gleich = {}
     for x, y, c in pat.stitches:
         c &= pe.COMMAND_MASK
         if c == pe.COLOR_CHANGE:
             raster = Einstichraster(r)
+            raster_gleich = {}
         elif c == pe.STITCH:
             p = (x / 10.0, y / 10.0)
+            # Wiedereinstich ins selbe Loch (Vernähstiche) zählt nicht als
+            # neuer Einstich: er perforiert den Stoff nicht zusätzlich
+            gleich = Einstichraster(0.06)
+            gleich.zellen = raster_gleich
+            if gleich.anzahl(p):
+                continue
             m = max(m, raster.anzahl(p) + 1)
             raster.add(p)
+            gleich.add(p)
     return m

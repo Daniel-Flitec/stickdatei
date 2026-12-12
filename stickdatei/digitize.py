@@ -202,7 +202,7 @@ def erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | None
             continue
         ok2, werte2 = _form_ok(k, poly, P)
         versuche.append((werte2, k))
-        if ok2 and _max_dichte(k) <= grenze:
+        if ok2 and _dichte_ausgeduennt(k, P) <= grenze:
             pruef_log.append(("geflickt" if k is not netz else "netz", poly.bounds, obj.art, werte, werte2))
             return k
     ersatz = _erzeuge_objekt(poly, P, start, fuellwinkel, True)
@@ -253,6 +253,17 @@ def _max_dichte(obj):
             _, anz = np.unique(np.floor(a - a.min(0) + (ox, oy)).astype(int), axis=0, return_counts=True)
             m = max(m, int(anz.max()))
     return m
+
+
+def _dichte_ausgeduennt(obj, P):
+    """Dichte, wie sie nach dem Ausdünnen der Einstichnester übrig bleibt."""
+    import copy
+    k = copy.copy(obj)
+    raster = G.Einstichraster(0.5)
+    form = obj.poly.buffer(0.05)
+    k.laeufe = [Lauf(G.ausduennen(l.punkte, raster, P.max_einstiche_r05, P.satin_max, form)[0], l.art)
+                for l in obj.laeufe]
+    return _max_dichte(k)
 
 
 def _flicken(obj, poly, P):
@@ -372,7 +383,8 @@ def _erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | Non
 
     # Kleine Schrift / schmale Striche (bis ca. 1,2 mm): schmale Satinsäulen
     # entlang der Mittellinie, funktioniert für jede Buchstabenform
-    if not nur_fuell and strich < P.schmal_satin_bis and breite < 2.2:
+    schmal_bis, breit_bis = (1.6, 3.2) if P.text_satin else (P.schmal_satin_bis, 2.2)
+    if not nur_fuell and strich < schmal_bis and breite < breit_bis:
         zug = min(P.zugausgleich_satin, 0.06 if strich < 1.0 else 0.12)
         pts = G.satin_netz(poly, P.satin_abstand, zug, max(1.6, breite + 0.2), start_pt=start)
         if pts:
@@ -418,13 +430,13 @@ def _erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | Non
             obj = Objekt(poly, "satin", 0)
             # Unterlage läuft die Mittellinie ab und endet wieder am Start,
             # danach beginnt die Decklage am selben Punkt
-            if P.unterlage and breite >= 1.4:
+            if P.unterlage and strich >= 1.4:
                 # Unterlage nach Säulenbreite (Prinzip wie BERNINA/Wilcom):
                 # bis 3 mm Mittellauf, darüber zusätzlich Konturlauf
                 # Mittellauf mit 2,5 mm Stichen: hält die Säule, ohne an
                 # Kreuzungen (Hin- und Rückweg) Einstichnester zu bilden
                 lauf = Lauf(G.geradstich(mitte, 2.5), "unterlage")
-                if breite > 3.0:
+                if strich > 3.0:  # Konturlauf nur bei wirklich breiten Säulen (typische Strichbreite, nicht Knotenbreite)
                     for teil in G._polys(poly.buffer(-0.35, join_style=2)):
                         if teil.length > 2:
                             ring = G.ring_ab_punkt(list(teil.exterior.coords), lauf.punkte[-1])
@@ -452,7 +464,7 @@ def _erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | Non
             ring = G.ring_ab_punkt(list(teil.exterior.coords), pos)
             unterlage_laeufe.append(G.geradstich(ring, 2.5))
             pos = unterlage_laeufe[-1][-1]
-        if art == "satin" and breite >= 4.0:
+        if art == "satin" and strich >= 4.0:
             # breite Satinsäulen: zusätzlich Zickzack-Unterlage
             for teil in G._polys(poly.buffer(-0.5, join_style=2)):
                 r = G.reihen(teil, winkel, 2.0)

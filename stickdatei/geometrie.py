@@ -6,8 +6,8 @@ import math
 import cv2
 import numpy as np
 from shapely import affinity
-from shapely.geometry import LineString, MultiLineString, MultiPolygon, Polygon, GeometryCollection
-from shapely.ops import unary_union
+from shapely.geometry import LineString, MultiLineString, MultiPolygon, Point, Polygon, GeometryCollection
+from shapely.ops import nearest_points, unary_union
 from shapely.validation import make_valid
 
 
@@ -252,20 +252,62 @@ def hauptachse_winkel(poly: Polygon) -> float:
 # Geradstich
 # --------------------------------------------------------------------------
 
-def geradstich(punkte, stichlaenge=2.0, geschlossen=False):
+def geradstich(punkte, stichlaenge=2.0, geschlossen=False, ecke_grad=35.0):
+    """Steppstich entlang einer Linie mit gleichmäßiger Stichlänge.
+    Die Eingabe (z. B. Pixel-Mittellinie oder vektorisierte Kontur) hat oft
+    Stützpunkte alle 0,05 mm; die werden NICHT alle zu Einstichen, sonst
+    entstehen Einstichnester (Fadenriss). Echte Ecken (Knick > ecke_grad)
+    bekommen einen Einstich, damit die Form erhalten bleibt."""
     pts = list(punkte)
     if geschlossen and pts[0] != pts[-1]:
         pts.append(pts[0])
     if len(pts) < 2:
         return pts
+    # leicht glätten (Pixeltreppen), Ecken bleiben
+    lin = LineString(pts)
+    if len(pts) > 3 and lin.length > 0:
+        vereinfacht = list(lin.simplify(min(0.05, stichlaenge * 0.05)).coords)
+        if len(vereinfacht) >= 2:
+            pts = vereinfacht
+
+    def knick(a, b, c):
+        v1 = (b[0] - a[0], b[1] - a[1]); v2 = (c[0] - b[0], c[1] - b[1])
+        l1 = math.hypot(*v1); l2 = math.hypot(*v2)
+        if l1 < 1e-9 or l2 < 1e-9:
+            return 0.0
+        cosw = max(-1.0, min(1.0, (v1[0] * v2[0] + v1[1] * v2[1]) / (l1 * l2)))
+        return math.degrees(math.acos(cosw))
+
+    # Ecken bestimmen (über ca. 0,3 mm Umgebung gemessen)
+    ecken = {0, len(pts) - 1}
+    for i in range(1, len(pts) - 1):
+        j = i - 1
+        while j > 0 and math.dist(pts[j], pts[i]) < 0.3:
+            j -= 1
+        k = i + 1
+        while k < len(pts) - 1 and math.dist(pts[k], pts[i]) < 0.3:
+            k += 1
+        if knick(pts[j], pts[i], pts[k]) > ecke_grad:
+            ecken.add(i)
+    # Ecken-Gruppen auf einen Punkt reduzieren
+    ecken_l = sorted(ecken)
     out = [pts[0]]
-    for p, q in zip(pts, pts[1:]):
-        d = math.dist(p, q)
-        if d < 1e-6:
+    seg_start = 0
+    for e in ecken_l[1:]:
+        teil = pts[seg_start:e + 1]
+        tl = LineString(teil) if len(teil) >= 2 else None
+        if tl is None or tl.length < 1e-6:
+            seg_start = e
             continue
-        n = max(1, int(math.ceil(d / stichlaenge)))
+        if tl.length < 0.25 and e != len(pts) - 1:
+            continue  # zu kurz bis zur nächsten Ecke: Ecke überspringen
+        n = max(1, int(math.ceil(tl.length / stichlaenge)))
         for i in range(1, n + 1):
-            out.append((p[0] + (q[0] - p[0]) * i / n, p[1] + (q[1] - p[1]) * i / n))
+            q = tl.interpolate(tl.length * i / n)
+            out.append((q.x, q.y))
+        seg_start = e
+    if math.dist(out[-1], pts[-1]) > 1e-6:
+        out.append(pts[-1])
     return out
 
 
@@ -493,13 +535,15 @@ def mittellinien_netz(poly: Polygon, px_pro_mm: float = 20.0, mit_kanten: bool =
             weg_s = [e]; vor, cur = None, e
             while True:
                 n_ = [q for q in nb(cur) if q != vor]
-                if len(n_) != 1 or len(weg_s) > spur:
+                if len(n_) != 1 or len(weg_s) > max(spur, 3.0 * r_med):
                     break
                 vor, cur = cur, n_[0]
                 if len(nb(cur)) > 2:
                     break
                 weg_s.append(cur)
-            if len(weg_s) <= spur and len(nb(cur)) > 2:
+            # Ast kürzer als der Randabstand am Knoten (+30 %): nur ein Skelett-
+            # Artefakt in einer breiteren Stelle (z. B. Ecke eines Strichs)
+            if len(weg_s) <= max(spur, 1.3 * float(dt[cur]) + dt[e]) and len(nb(cur)) > 2:
                 for q in weg_s:
                     pix.discard(q)
                 geaendert = True
@@ -647,7 +691,11 @@ def satin_entlang(linie: LineString, poly: Polygon, dichte: float, zugausgleich:
         pa = (pa[0] - nx * zugausgleich, pa[1] - ny * zugausgleich)
         pb = (pb[0] + nx * zugausgleich, pb[1] + ny * zugausgleich)
         out.append(pa if (len(out) + start_seite) % 2 == 0 else pb)
-    return kurze_stiche(out)
+    return kurze_stiche(out, min_abstand=max(0.25, dichte * 0.7))
+
+
+KLEMMEN = True
+KUERZEN = False  # Kürzen an Knoten brachte mehr Flicken und Stiche (A/B-Test 100 mm)
 
 
 def satin_netz(poly: Polygon, dichte: float, zugausgleich: float, max_breite: float, start_pt=None):
@@ -660,20 +708,56 @@ def satin_netz(poly: Polygon, dichte: float, zugausgleich: float, max_breite: fl
     if not schritte:
         return None
     pts = []
+    huelle = poly.buffer(zugausgleich + 0.05)
+    huelle_rand = huelle.boundary
+    gedeckt = []          # Knoten (Kreuzungen), über die schon eine Säule läuft
+
+    def schon(p):
+        return any(math.dist(p, q) < 0.15 for q in gedeckt)
+
     for weg, neu, frei, rad in schritte:
         if not neu:
             pts += geradstich(list(LineString(weg).simplify(0.08).coords), 1.5)[1:]
             continue
-        z = _saeule(weg, rad, dichte, zugausgleich, max_breite / 2, frei)
+        rad = list(rad)
+        if len(rad) > 4:
+            # an Kreuzungen wird der Randabstand größer (Inkreis des Knotens):
+            # Säulenbreite auf die typische Breite des Astes begrenzen, sonst
+            # entstehen fächerförmige Stichhaufen
+            m = float(np.median(rad))
+            rad = [min(x, 1.15 * m) for x in rad]
+        # Säulen, die an einem schon gestickten Knoten ankommen, enden kurz
+        # vorher (0,4 mm Überlappung) statt erneut über den Knoten zu laufen
+        kuerzen = [0.0, 0.0]
+        for k, idx in ((0, 0), (1, -1)):
+            if KUERZEN and not frei[k] and schon(weg[idx]):
+                kuerzen[k] = max(0.0, rad[idx] - 0.4)
+        z = _saeule(weg, rad, dichte, zugausgleich, max_breite / 2, frei, kuerzen)
+        # Einstiche, die (durch Glättung in engen Kurven oder verlängerte
+        # Enden) über den Rand + Zugausgleich hinausragen, auf den Rand holen
+        z = [p if huelle.contains(Point(p)) or not KLEMMEN else nearest_points(huelle_rand, Point(p))[0].coords[0] for p in z]
         pts += z if len(z) >= 2 else weg
+        for k, idx in ((0, 0), (1, -1)):
+            if not frei[k]:
+                gedeckt.append(tuple(weg[idx]))
     return pts if len(pts) >= 2 else None
 
 
-def _saeule(weg, rad, dichte, zug, r_max, frei):
+def _saeule(weg, rad, dichte, zug, r_max, frei, kuerzen=(0.0, 0.0)):
     a = np.array(weg, float)
     r = np.array(rad, float)
     if len(a) < 2:
         return []
+    if kuerzen[0] or kuerzen[1]:
+        d0 = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(a, axis=0).T))])
+        L0 = d0[-1]
+        s0, s1 = kuerzen[0], L0 - kuerzen[1]
+        if s1 - s0 < 0.3:
+            # Ast kürzer als die Überlappung: mittig kurz halten
+            s0, s1 = max(0.0, L0 / 2 - 0.15), min(L0, L0 / 2 + 0.15)
+        t = np.concatenate([[s0], d0[(d0 > s0) & (d0 < s1)], [s1]])
+        a = np.stack([np.interp(t, d0, a[:, 0]), np.interp(t, d0, a[:, 1])], 1)
+        r = np.interp(t, d0, r)
     # glätten (gleitender Mittelwert), Enden fest
     if len(a) > 6:
         k = 3
@@ -886,6 +970,9 @@ def ausduennen(punkte, raster: Einstichraster, max_nachbarn: int = 7, max_stich:
         # zusammenfassen, solange der Stich innerhalb der Form bleibt
         lauf_ok = (not kurz and form is not None and neu_len <= 3.0
                    and form.contains(LineString([out[-1], punkte[i + 1]])))
+        if kurz and form is not None and neu_len > 0.3:
+            # auch der zusammengefasste Satin-Stich muss in der Form bleiben
+            kurz = form.buffer(0.3).contains(LineString([out[-1], punkte[i + 1]]))
         if raster.anzahl(p) >= max_nachbarn and neu_len <= max_stich and (kurz or lauf_ok):
             weg += 1
             continue
