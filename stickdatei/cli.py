@@ -204,7 +204,7 @@ SATIN_ABSTAND_DUNKEL = 0.38
 def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_farben=12,
                 garne=("madeira",), hintergrund_sticken=False, fuellwinkel=None,
                 dichte=None, ohne_unterlage=False, farben_hex=None, seite=0, log=print, stoff=None,
-                bernina_exp=False, stofffarbe=None, scharf=False, extra_hinweise=None, trotzdem=False):
+                bernina_exp=True, stofffarbe=None, scharf=False, extra_hinweise=None, trotzdem=False):
     if stoff is None:
         raise ValueError("Bitte die Stoffart angeben (z. B. baumwolle, jersey, pique, sweat, fleece, twill, softshell, leder).")
     if isinstance(stoff, str):
@@ -426,6 +426,12 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
     from .export import abgleich_bild
     abgleich_bild(os.path.join(ausgabe_dir, name + "_abgleich_vorlage.png"), rein, pat, st.mitte)
     log("Abgleichbild: " + name + "_abgleich_vorlage.png (Vorlage rot, Stiche schwarz)")
+    # Fadensimulation auf der Stofffarbe (Deckung prüfen, z. B. Weiß auf Schwarz)
+    from .export import fadensimulation
+    stoff_rgb = farbe_aus_text(stofffarbe) if stofffarbe else (245, 245, 245)
+    sim_name = name + "_fadensimulation" + (f"_{stofffarbe}" if stofffarbe else "") + ".png"
+    fadensimulation(os.path.join(ausgabe_dir, sim_name), pat, stoff_rgb)
+    log("Fadensimulation: " + sim_name)
 
     if bernina_exp:
         # Zusätzlich EXP + INF: EXP ist das Maschinenformat von BERNINA,
@@ -520,7 +526,8 @@ def main(argv=None):
                     "Zu ähnliche Garne werden durch eine Kontrastfarbe ersetzt.")
     ap.add_argument("--trotzdem", action="store_true",
                     help="Datei auch ausgeben, wenn die Qualitätsprüfung nicht bestanden ist (nicht empfohlen)")
-    ap.add_argument("--bernina-exp", action="store_true", help="zusätzlich EXP + INF für BERNINA-Maschinen schreiben")
+    ap.add_argument("--bernina-exp", action="store_true", default=True, help="EXP + INF für BERNINA-Maschinen schreiben (Standard)")
+    ap.add_argument("--ohne-exp", dest="bernina_exp", action="store_false", help="keine EXP/INF-Dateien schreiben")
     ap.add_argument("--seite", type=int, default=1, help="PDF-Seite (ab 1)")
     a = ap.parse_args(argv)
     if not a.eingabe and not a.text and a.schriften is None:

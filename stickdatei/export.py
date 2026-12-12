@@ -275,3 +275,39 @@ def nester_begrenzen(pat, grenze: int = 8, r: float = 0.5, max_stich: float = 4.
         neu.append([x, y, c])
     pat.stitches = neu
     return weg
+
+
+def fadensimulation(pfad, pat, stoff_rgb=(245, 245, 245), px_pro_mm: int = 30):
+    """Fadensimulation: jeder Stich als Faden (0,32 mm breit, dunkle Kante)
+    in Garnfarbe auf der Stofffarbe. Zeigt Deckung und Lücken so, wie die
+    Maschine stickt (Sichtkontrolle vor dem Probestick)."""
+    import cv2
+    import numpy as np
+    st = [(x / 10, y / 10, c & pe.COMMAND_MASK) for x, y, c in pat.stitches]
+    pts = [s for s in st if s[2] == pe.STITCH]
+    if not pts:
+        return None
+    S = px_pro_mm
+    mx = min(s[0] for s in pts) - 2; my = min(s[1] for s in pts) - 2
+    w = int((max(s[0] for s in pts) - mx + 2) * S); h = int((max(s[1] for s in pts) - my + 2) * S)
+    img = np.full((h, w, 3), tuple(int(v) for v in stoff_rgb[::-1]), np.uint8)
+    farben = []
+    for t in pat.threadlist:
+        c = t.color if hasattr(t, "color") else 0x808080
+        farben.append(((c) & 255, (c >> 8) & 255, (c >> 16) & 255))
+    if not farben:
+        farben = [(128, 128, 128)]
+    th = max(1, int(round(0.32 * S)))
+    prev, ci = None, 0
+    for x, y, c in st:
+        q = (int((x - mx) * S), int((y - my) * S))
+        if c == pe.COLOR_CHANGE:
+            ci += 1
+        if c == pe.STITCH and prev is not None:
+            col = farben[min(ci, len(farben) - 1)]
+            dunkel = tuple(int(v * 0.7) for v in col)
+            cv2.line(img, prev, q, dunkel, th + 1, cv2.LINE_AA)
+            cv2.line(img, prev, q, col, max(1, th - 1), cv2.LINE_AA)
+        prev = q if c in (pe.STITCH, pe.JUMP) else None
+    cv2.imwrite(pfad, img)
+    return pfad

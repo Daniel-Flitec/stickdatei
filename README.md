@@ -72,6 +72,7 @@ stickdatei logo.pdf -b 70 --hintergrund-sticken --dichte 0.40 --fuellwinkel 45
 - **Reihenfolge:** große/helle Flächen zuerst, dunkle Details (Konturen, Schrift) zuletzt; Objekte nach kürzestem Weg.
   Verbindungen laufen, wo möglich, verdeckt unter noch nicht gestickten Flächen, sonst Vernähen + Fadenschnitt.
 - **Kontrolle:** Die DST wird nach dem Schreiben wieder eingelesen und geprüft.
+- **Ausgaben immer:** DST, EXP + INF (BERNINA, abschaltbar mit `--ohne-exp`), Produktionsblatt-PDF, Vektor-SVG, Vorschau, Farbfolge-CSV, Abgleichbild und Fadensimulation auf der Stofffarbe.
 
 ## Formprüfung (jeder Buchstabe gegen die Vorlage)
 Nach dem Digitalisieren wird jedes Objekt (Buchstabe, Fläche, Linie) gegen die

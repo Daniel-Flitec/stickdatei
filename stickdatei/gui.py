@@ -48,7 +48,7 @@ def main():
 
     farben = tk.StringVar(value="12")
     hg = tk.BooleanVar(value=False)
-    exp = tk.BooleanVar(value=False)
+    exp = tk.BooleanVar(value=True)
     stofffarbe = tk.StringVar(value="")
     ttk.Label(frm, text="Die Endgröße wird für jedes Bild einzeln abgefragt.").grid(row=3, column=0, columnspan=2, sticky="w", pady=(12, 0))
     ttk.Label(frm, text="Maximale Farben:").grid(row=4, column=0, sticky="w")
