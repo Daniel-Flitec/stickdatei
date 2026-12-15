@@ -350,7 +350,20 @@ def konvertiere(eingabe, ausgabe_dir=None, breite_mm=None, hoehe_mm=None, max_fa
     polys = {c: G.maske_zu_polygonen(masken[c], PX) for c in reihenfolge}
     # ---- Qualität 1: Innenräume stickbar? (sonst laufen sie zu, Fadenriss) ----
     from . import qualitaet as Q
-    polys, q_hinw, q_fehler, q_faktor = Q.innenraeume_pruefen(polys, D.strichbreite, log=log)
+    if not glyphen and Q.ist_strichzeichnung(polys, D.strichbreite):
+        # Linienbild (z. B. Tierportrait): feine Striche als Dreifachstich auf
+        # der Mittellinie in Originalbreite statt auf Satin-Mindestbreite
+        # verbreitert, kräftige Konturen als Satin, enge Lichter örtlich offen
+        P.bohnen_bis = 0.75
+        log("Strichzeichnung erkannt: feine Striche als Dreifachstich, Konturen als Satin")
+        hinweise.append("Strichzeichnung erkannt: Linien unter 0,75 mm Breite als Dreifachstich (Bohnenstich, 1,8 mm) "
+                        "auf der Mittellinie, wie in der Vorlage fein; kräftige Konturen als Satinsäule.")
+        polys, q_hinw, q_fehler = Q.lichter_oeffnen(polys, log=log)
+        q_faktor = 1.0
+        if q_fehler:
+            q_faktor = 1.5
+    else:
+        polys, q_hinw, q_fehler, q_faktor = Q.innenraeume_pruefen(polys, D.strichbreite, log=log)
     hinweise += q_hinw
     if q_fehler and not trotzdem:
         raise QualitaetsFehler(Q.freigabe(q_fehler, q_faktor, breite_mm, hoehe_mm))

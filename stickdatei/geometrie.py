@@ -511,7 +511,8 @@ def satin_mittellinie(poly: Polygon, dichte: float, zugausgleich: float, max_bre
 SPITZE_FAKTOR = 1.0  # Ast bleibt, wenn er mehr als 1 Strichhalbbreite über den Knoten hinausragt
 
 
-def mittellinien_netz(poly: Polygon, px_pro_mm: float = 20.0, mit_kanten: bool = False, start_pt=None):
+def mittellinien_netz(poly: Polygon, px_pro_mm: float = 20.0, mit_kanten: bool = False, start_pt=None,
+                      min_ast_mm: float = 0.0):
     """Für feine, verzweigte Linien (z. B. Gitter): Mittellinie als ein
     durchgehender Weg (Tiefensuche, Rückwege laufen über schon gestickte
     Linien). Rückgabe: Punktliste in mm oder None."""
@@ -530,7 +531,11 @@ def mittellinien_netz(poly: Polygon, px_pro_mm: float = 20.0, mit_kanten: bool =
     # kurze Seitenäste (Skelett-Artefakte an Ecken und Enden) entfernen
     r_med = float(np.median([dt[p] for p in pix])) if pix else 1.0
     spur = max(2.0, 1.6 * r_med)
-    for _ in range(3):
+    # Strichzeichnung: ausgefranste Strichränder (Fellstriche) erzeugen viele
+    # kurze Skelett-Sporne; die würden als Zickzack-Äste gestickt. Äste unter
+    # min_ast_mm, die an einem Knoten enden, sind dann immer Artefakte.
+    ast_min_px = min_ast_mm * px_pro_mm
+    for _ in range(3 if ast_min_px <= 0 else 6):
         geaendert = False
         for e in [p for p in pix if len(nb(p)) == 1]:
             if e not in pix:
@@ -538,7 +543,7 @@ def mittellinien_netz(poly: Polygon, px_pro_mm: float = 20.0, mit_kanten: bool =
             weg_s = [e]; vor, cur = None, e
             while True:
                 n_ = [q for q in nb(cur) if q != vor]
-                if len(n_) != 1 or len(weg_s) > max(spur, 3.0 * r_med):
+                if len(n_) != 1 or len(weg_s) > max(spur, 3.0 * r_med, ast_min_px):
                     break
                 vor, cur = cur, n_[0]
                 if len(nb(cur)) > 2:
@@ -556,7 +561,11 @@ def mittellinien_netz(poly: Polygon, px_pro_mm: float = 20.0, mit_kanten: bool =
             # in kleiner Blockschrift) ragen um mehr als den Radius hinaus.
             artefakt = (ueberstand < SPITZE_FAKTOR * r_med
                         or (len(weg_s) <= spur and ueberstand < 1.2 * float(dt[cur])))
-            if len(weg_s) <= max(spur, 1.3 * float(dt[cur]) + dt[e]) and artefakt and len(nb(cur)) > 2:
+            if ast_min_px > 0 and len(nb(cur)) > 2 and len(weg_s) < ast_min_px:
+                artefakt, spur_ok = True, True
+            else:
+                spur_ok = len(weg_s) <= max(spur, 1.3 * float(dt[cur]) + dt[e])
+            if spur_ok and artefakt and len(nb(cur)) > 2:
                 for q in weg_s:
                     pix.discard(q)
                 geaendert = True

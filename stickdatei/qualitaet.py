@@ -107,6 +107,64 @@ def innenraeume_pruefen(polys_je_farbe: dict, strichbreite, log=print):
     return neu, hinweise, fehler, faktor
 
 
+# Strichzeichnung (Linienbild, z. B. Tierportrait): Innenräume sind kleine
+# Lichter (Augenglanz, Nasenlicht) und Zwischenräume zwischen Linien. Sie
+# werden örtlich aufgeweitet statt alle Striche zu verschlanken.
+ZEICHNUNG_LOCH_MIN = 0.9      # mm, so breit muss ein Licht bleiben (Satin 0,4 mm Garn je Seite + Zug)
+ZEICHNUNG_OEFFNEN_MAX = 0.3   # mm je Seite, mehr verfälscht das Motiv
+
+
+def ist_strichzeichnung(polys_je_farbe: dict, strichbreite) -> bool:
+    """Linienbild erkennen: eine Garnfarbe, viele Einzelobjekte, überwiegend
+    feine Striche (Median unter 0,8 mm). Schriftzüge haben weniger Objekte
+    oder breitere Striche und bleiben beim Schrift-Verfahren."""
+    if len(polys_je_farbe) != 1:
+        return False
+    polys = next(iter(polys_je_farbe.values()))
+    if len(polys) < 40:
+        return False
+    sb = sorted(strichbreite(q) for q in polys)
+    return sb[len(sb) // 2] < 0.8
+
+
+def lichter_oeffnen(polys_je_farbe: dict, log=print):
+    """Zu enge Löcher (Lichter) einer Strichzeichnung örtlich auf
+    ZEICHNUNG_LOCH_MIN aufweiten. Rückgabe: (polys, hinweise, fehler)."""
+    hinweise, fehler, neu = [], [], {}
+    for c, polys in polys_je_farbe.items():
+        aus = []
+        for q in polys:
+            loecher = []
+            for ring in q.interiors:
+                loch = Polygon(ring)
+                if loch.area < 0.02:
+                    continue
+                w = 2 * shapely.maximum_inscribed_circle(loch, 0.01).length
+                if w >= ZEICHNUNG_LOCH_MIN:
+                    continue
+                e = (ZEICHNUNG_LOCH_MIN - w) / 2 + 0.01
+                if e > ZEICHNUNG_OEFFNEN_MAX:
+                    fehler.append(f"Licht bei x={loch.centroid.x:.0f}, y={loch.centroid.y:.0f} mm nur {w:.2f} mm breit, "
+                                  f"läuft zu.")
+                    continue
+                loecher.append((loch, w, e))
+            if loecher:
+                r = q
+                for loch, w, e in loecher:
+                    r = r.difference(loch.buffer(e, join_style=1))
+                teile = [g for g in getattr(r, "geoms", [r]) if g.area > 0.05]
+                aus.extend(teile)
+                for loch, w, e in loecher:
+                    hinweise.append(f"Licht bei x={loch.centroid.x:.0f}, y={loch.centroid.y:.0f} mm von {w:.2f} auf "
+                                    f"{ZEICHNUNG_LOCH_MIN:.2f} mm aufgeweitet (umliegende Linie dort {e:.2f} mm je Seite schmaler), "
+                                    f"damit es beim Sticken offen bleibt. Abweichung von der Vorlage.")
+                log(f"Strichzeichnung: {len(loecher)} enge Lichter aufgeweitet")
+            else:
+                aus.append(q)
+        neu[c] = aus
+    return neu, hinweise, fehler
+
+
 def _gleiche_zeile(q, polys):
     """Gehört q zu einer Zeile mit Buchstaben, die Löcher haben? (dann wird
     die ganze Zeile gleichmäßig verschlankt)"""

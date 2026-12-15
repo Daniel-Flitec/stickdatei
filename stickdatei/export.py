@@ -239,13 +239,26 @@ def nester_begrenzen(pat, grenze: int = 8, r: float = 0.5, max_stich: float = 4.
     from .geometrie import Einstichraster
     st = pat.stitches
     raster = Einstichraster(r)
+    gleich = Einstichraster(0.06)
     neu, weg, verschoben = [], 0, 0
     for k, (x, y, c) in enumerate(st):
         cc = c & pe.COMMAND_MASK
         if cc == pe.COLOR_CHANGE:
             raster = Einstichraster(r)
+            gleich = Einstichraster(0.06)
         if cc == pe.STITCH:
             p = (x / 10.0, y / 10.0)
+            if gleich.anzahl(p):
+                # Wiedereinstich ins selbe Loch (Dreifachstich, Vernähen):
+                # perforiert nicht zusätzlich, zählt nicht und bleibt erhalten
+                neu.append([x, y, c])
+                continue
+            if raster.anzahl(p) + 1 > grenze and neu and (neu[-1][2] & pe.COMMAND_MASK) == pe.STITCH \
+                    and not (k + 1 < len(st) and (st[k + 1][2] & pe.COMMAND_MASK) == pe.STITCH):
+                # letzter Einstich vor Sprung/Schnitt (Vernähstich am Objektende)
+                # im Nest: weglassen, der vorige Einstich hält den Faden
+                weg += 1
+                continue
             if raster.anzahl(p) + 1 > grenze and neu and (neu[-1][2] & pe.COMMAND_MASK) == pe.STITCH \
                     and k + 1 < len(st) and (st[k + 1][2] & pe.COMMAND_MASK) == pe.STITCH:
                 vx, vy = neu[-1][0] / 10.0, neu[-1][1] / 10.0
@@ -271,7 +284,21 @@ def nester_begrenzen(pat, grenze: int = 8, r: float = 0.5, max_stich: float = 4.
                         p = besten
                         x, y = int(round(p[0] * 10)), int(round(p[1] * 10))
                         verschoben += 1
+                else:
+                    # sonst den Einstich um höchstens 0,3 mm an eine freiere
+                    # Stelle rücken (bei Linien unsichtbar, Stichlänge bleibt)
+                    for rr in (0.15, 0.22, 0.3):
+                        kand = [(p[0] + rr * math.cos(a * math.pi / 4), p[1] + rr * math.sin(a * math.pi / 4))
+                                for a in range(8)]
+                        kand = [q for q in kand if raster.anzahl(q) + 1 <= grenze
+                                and math.dist(q, (vx, vy)) <= max_stich + 0.6 and math.dist(q, (nx, ny)) <= max_stich + 0.6]
+                        if kand:
+                            p = min(kand, key=lambda q: raster.anzahl(q))
+                            x, y = int(round(p[0] * 10)), int(round(p[1] * 10))
+                            verschoben += 1
+                            break
             raster.add(p)
+            gleich.add(p)
         neu.append([x, y, c])
     pat.stitches = neu
     return weg
