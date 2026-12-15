@@ -33,6 +33,7 @@ class Parameter:
     linie_unter: float = 0.80        # typische Strichbreite darunter -> Steppstich/Dreifachstich (feine Linien, kleine Schrift)
     schmal_satin_bis: float = 1.2    # typische Strichbreite bis hier -> schmale Satinsäulen
     min_satin: float = 1.0           # feine Linien/kleine Schrift auf diese Satinbreite bringen (0 = Steppstich)
+    bohnen_bis: float = 0.0          # Strichzeichnung: feine Linien bis zu dieser Breite als Dreifachstich statt verbreitertem Satin (0 = aus)
     kleinstdetails_weglassen: bool = True
     ueberlappung: float = 0.30       # mm, um die frühere Farben unter spätere laufen
     unterlage: bool = True
@@ -344,6 +345,11 @@ def erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | None
     if obj is None or not obj.laeufe:
         return obj
     ok, werte = _form_ok(obj, poly, P)
+    if getattr(obj, "bohne", False):
+        # Strichzeichnung: Dreifachstich auf der Mittellinie ist die gewollte
+        # Stichart für feine Striche; keine Satin-Flicken (die ergäben Kreuze)
+        pruef_log.append(("ok", poly.bounds, obj.art, werte, None))
+        return obj
     if ok or obj.art == "fuell":
         pruef_log.append(("ok" if ok else "warnung", poly.bounds, obj.art, werte, None))
         return obj
@@ -535,7 +541,7 @@ def _erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | Non
         # Wie in professionell digitalisierten Dateien: feine Linien und kleine
         # Schrift als schmale Satinsäule mit Mindestbreite (Standard 1,0 mm),
         # statt als dünner Steppstich
-        if P.min_satin > 0:
+        if P.min_satin > 0 and not (P.bohnen_bis > 0 and strich < P.bohnen_bis):
             # lange feine Linien (z. B. Gitter) bleiben schlanker als Schrift,
             # wie im Profi-Stick: 0,8 mm reichen dort für saubere Deckung
             ziel = min(P.min_satin, 0.8) if diag > 15 else P.min_satin
@@ -548,12 +554,26 @@ def _erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | Non
                     return obj
     if linienartig:
         obj = Objekt(poly, "gerad", 0)
-        schritte = G.mittellinien_netz(poly, mit_kanten=True, start_pt=start)
+        zeichnung = P.bohnen_bis > 0 and strich < P.bohnen_bis
+        if zeichnung:
+            # Strichzeichnung: ausgefranste Ränder glätten, bevor die
+            # Mittellinie gesucht wird (sonst Zickzack-Äste)
+            glatt = poly.buffer(0.12, join_style=1).buffer(-0.12, join_style=1)
+            if isinstance(glatt, Polygon) and not glatt.is_empty:
+                poly_m = glatt
+            else:
+                poly_m = poly
+            schritte = G.mittellinien_netz(poly_m, mit_kanten=True, start_pt=start, min_ast_mm=0.7)
+            obj.bohne = True
+        else:
+            schritte = G.mittellinien_netz(poly, mit_kanten=True, start_pt=start)
         if schritte:
             # Steppstich auf der Mittellinie; ab 0,35 mm Linienbreite als
             # Dreifachstich, damit die Linie kräftig genug wird. Rückwege nur
             # einfach, damit an Kreuzungen nicht zu viele Einstiche entstehen.
             laenge = 1.5 if breite < 1.2 else P.geradstich_laenge
+            if zeichnung:
+                laenge = 1.8  # Dreifachstich auf Maschenware: 1,8–2,5 mm
             pts = []
             for weg, neu, _, _r in schritte:
                 lw = LineString(weg)
@@ -561,7 +581,7 @@ def _erzeuge_objekt(poly: Polygon, P: Parameter, start, fuellwinkel: float | Non
                 # kurze Schriftbögen fein lassen
                 gross = math.dist(poly.bounds[:2], poly.bounds[2:]) > 15
                 weg = list(lw.simplify(0.3 if (gross or lw.length > 8) else 0.1).coords)
-                if neu and strich >= 0.35:
+                if neu and (strich >= 0.35 or zeichnung):
                     teil = G.bohnenstich(weg, laenge)
                 else:
                     teil = G.geradstich(weg, laenge if neu else 2.5)
